@@ -16,6 +16,7 @@ import { PostsPage, PostDetailPage, PropertyChangesPage } from './pages/Posts';
 import { LeadsPage, LeadDetailPage, LeadSyncPage, LeadReplyPage, FollowupsPage } from './pages/Leads';
 import { AnalyticsPage, CostsPage, StrategyPage } from './pages/Analytics';
 import { SettingsPage, AuditPage } from './pages/Admin';
+import { Assistant } from './ui/Assistant';
 
 interface NavItem { to: string; label: string; icon: IconName; match: RegExp }
 const M = (s: string) => new RegExp(`^/marketing/(${s})(/|$)`);
@@ -196,6 +197,7 @@ function Layout({ children }: { children: React.ReactNode }) {
         )}
         <main id="main" className="content" tabIndex={-1}>{children}</main>
       </div>
+      <Assistant />
       <div className="toasts" aria-live="polite">
         {toasts.map((t) => <div key={t.id} className={`toast toast-${t.kind}`} role={t.kind === 'err' ? 'alert' : 'status'}><span>{t.text}</span><button aria-label="Đóng" onClick={() => dismiss(t.id)}>✕</button></div>)}
       </div>

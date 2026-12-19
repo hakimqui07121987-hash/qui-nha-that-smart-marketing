@@ -94,3 +94,17 @@ Tệp `tests/acceptance.test.ts` gồm 52 bài kiểm thử, ánh xạ tiêu ch�
 - Chặn các cụm từ "giá sốc", "siêu phẩm", "cam kết tăng giá", "bao sổ" và mọi lời hối thúc.
 - Bắt buộc nêu nhược điểm quan trọng (ví dụ hẻm cụt, lộ giới). Độ rộng hẻm đo ở đoạn hẹp nhất.
 - Không bao giờ ghi nhận "đã đăng" khi chưa có bằng chứng (URL, ID hoặc xác nhận thủ công).
+
+## Trợ lý Tiểu Yêu Tinh
+
+Nút tiên nhỏ ở góc phải dưới mỗi màn hình. Bấm vào để chat, hỏi đáp và tổng kết số liệu:
+"tổng kết hôm nay", "khách nóng", "lịch đăng hôm nay", "tin chờ duyệt", "tin cần cập nhật",
+"hiệu quả kênh", "chi phí", mã căn như "QNT-001", "cách đăng tin", "quy tắc DNA".
+
+- **Mặc định: ngoại tuyến.** Trả lời bằng cách tính trực tiếp trên dữ liệu trong trình duyệt
+  (`src/domain/assistant.ts`), không gửi gì ra ngoài, không bịa số.
+- **Bật AI Claude (tùy chọn).** Chủ phần mềm tự đặt khóa API lên Cloudflare:
+  `npx wrangler secret put ANTHROPIC_API_KEY`. Khi có khóa, Worker (`POST /api/v1/assistant`)
+  gửi câu hỏi kèm bản tóm tắt số liệu (không có liên hệ khách/chủ nhà) tới mô hình `claude-opus-5-5`.
+  Đổi mô hình bằng biến `ASSISTANT_MODEL`. Gỡ khóa: `npx wrangler secret delete ANTHROPIC_API_KEY`.
+  Lưu ý: link demo công khai, ai mở link cũng dùng được AI và tính phí vào tài khoản của khóa.

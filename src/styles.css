@@ -516,3 +516,44 @@ details summary { cursor: pointer; font-weight: 600; color: var(--head); }
 .wk-ev[data-state="MANUAL_CONFIRMED"], .wk-ev[data-state="MOCK_SUCCEEDED"], .wk-ev[data-state="SUCCEEDED"] { opacity: .8; }
 .code-link { white-space: nowrap; }
 .dtable th { white-space: nowrap; }
+
+/* ---------- Trợ lý Tiểu Yêu Tinh ---------- */
+.toasts { bottom: 5.6rem; }
+.fairy-fab { position: fixed; right: 1.1rem; bottom: 1.1rem; z-index: 190; display: flex; align-items: center; gap: .5rem; padding: 4px 16px 4px 4px; border: 2px solid var(--gold); border-radius: 999px; background: var(--g-800); color: #fff; font: inherit; font-weight: 700; cursor: pointer; box-shadow: 0 8px 24px rgba(13, 74, 48, .35); transition: transform .15s ease; }
+.fairy-fab:hover { transform: translateY(-2px); }
+.fairy-fab:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }
+.fairy-fab .fairy-svg { animation: fairy-float 3s ease-in-out infinite; }
+@keyframes fairy-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
+@media (prefers-reduced-motion: reduce) { .fairy-fab .fairy-svg, .fairy-typing span { animation: none !important; } }
+@media (max-width: 720px) { .fairy-fab { padding: 3px; } }
+.fairy-panel { position: fixed; right: 1.1rem; bottom: 1.1rem; z-index: 190; width: min(400px, calc(100vw - 2.2rem)); height: min(640px, calc(100vh - 2.2rem)); display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 18px 48px rgba(13, 74, 48, .28); overflow: hidden; }
+@media (max-width: 720px) { .fairy-panel { right: 0; bottom: 0; width: 100vw; height: 100dvh; border-radius: 0; } }
+.fairy-head { display: flex; align-items: center; gap: .6rem; padding: .65rem .8rem; background: var(--g-800); color: #fff; border-bottom: 3px solid var(--gold); }
+.fairy-head strong { font-size: 1.02rem; }
+.fairy-mode { font-size: .75rem; color: var(--g-200); }
+.fairy-icon { background: rgba(255,255,255,.12); border: 0; color: #fff; width: 32px; height: 32px; border-radius: 8px; cursor: pointer; font-size: 1rem; }
+.fairy-icon:hover { background: rgba(255,255,255,.22); }
+.fairy-list { flex: 1; overflow-y: auto; padding: .8rem; background: var(--g-50); display: flex; flex-direction: column; gap: .55rem; }
+.fairy-msg { display: flex; }
+.fairy-msg.user { justify-content: flex-end; }
+.fairy-bubble { max-width: 88%; padding: .55rem .75rem; border-radius: 14px; font-size: .88rem; line-height: 1.45; overflow-wrap: anywhere; }
+.fairy-msg.bot .fairy-bubble { background: #fff; border: 1px solid var(--line); border-top-left-radius: 4px; color: var(--text); }
+.fairy-msg.user .fairy-bubble { background: var(--g-700); color: #fff; border-top-right-radius: 4px; }
+.fairy-links { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .5rem; }
+.fairy-links button { border: 1px solid var(--g-300); background: var(--g-100); color: var(--g-800); border-radius: 999px; padding: .2rem .6rem; font: inherit; font-size: .78rem; font-weight: 600; cursor: pointer; }
+.fairy-links button:hover { background: var(--g-200); }
+.fairy-note { margin-top: .4rem; font-size: .72rem; color: var(--muted); }
+.fairy-typing { display: inline-flex; gap: 4px; padding: .7rem .8rem; }
+.fairy-typing span { width: 7px; height: 7px; border-radius: 50%; background: var(--g-500); animation: fairy-dot 1s infinite ease-in-out; }
+.fairy-typing span:nth-child(2) { animation-delay: .15s; } .fairy-typing span:nth-child(3) { animation-delay: .3s; }
+@keyframes fairy-dot { 0%, 80%, 100% { opacity: .3; transform: scale(.8); } 40% { opacity: 1; transform: scale(1); } }
+.fairy-chips { display: flex; gap: .35rem; overflow-x: auto; padding: .5rem .7rem; border-top: 1px solid var(--line-2); background: #fff; }
+.fairy-chips button { flex-shrink: 0; border: 1px solid var(--gold); background: var(--gold-soft); color: var(--gold-ink); border-radius: 999px; padding: .22rem .65rem; font: inherit; font-size: .78rem; font-weight: 600; cursor: pointer; }
+.fairy-chips button:disabled { opacity: .5; cursor: default; }
+.fairy-input { display: flex; gap: .4rem; padding: .55rem .7rem .7rem; background: #fff; }
+.fairy-input textarea { flex: 1; resize: none; border: 1px solid var(--line); border-radius: 10px; padding: .5rem .65rem; font: inherit; font-size: .9rem; max-height: 110px; }
+.fairy-input textarea:focus { outline: 2px solid var(--g-300); border-color: var(--g-500); }
+.fairy-input button { width: 42px; border: 0; border-radius: 10px; background: var(--g-700); color: #fff; font-size: 1.05rem; cursor: pointer; }
+.fairy-input button:disabled { background: var(--g-300); cursor: default; }
+.fairy-input textarea { min-height: 42px; height: 42px; }
+.fairy-chips { scrollbar-width: thin; }
