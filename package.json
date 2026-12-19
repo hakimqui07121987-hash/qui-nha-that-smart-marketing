@@ -1,0 +1,29 @@
+{
+  "name": "qui-nha-that-smart-marketing",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "QUÍ NHÀ THẬT SMART MARKETING 1.0 – phân hệ quản lý đăng tin (bản DEMO chạy trên trình duyệt)",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit -p . && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p .",
+    "deploy": "npm run build && wrangler deploy"
+  },
+  "dependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.8"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.176.0"
+  }
+}
