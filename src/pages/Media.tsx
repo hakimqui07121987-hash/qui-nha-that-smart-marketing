@@ -2,11 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useStore } from '../store';
 import { PageHeader, Card, Btn, Badge, Field, Empty, Modal, Thumb, KeyVal } from '../ui/kit';
+import { Icon } from '../ui/icons';
+import { Panel, Photo, Pill, MoreMenu, FilterSelect, type Tone } from '../ui/shared';
 import type { Asset, RightsStatus } from '../domain/types';
 import { sniffMime, registerAsset, reviewAsset, setCover, reorderAssets, suggestCover, relinkAsset, registerDerivative, deleteDerivative, RATIOS, RIGHTS_LABELS, PRIVACY_CHECKLIST, IMAGE_MIMES, VIDEO_MIMES, createVideoJob, advanceVideoJob, retryVideoJob, cancelVideoJob, confirmSubtitles } from '../domain/media';
 import { putBlob, blobUrl } from '../lib/idb';
 import { sha256Hex, loadImage, thumbDataUrl, cropToRatio, copyCanvas, drawWatermark, drawCoverOverlay, redact, toBlob, videoMeta, type Rect } from '../lib/image';
-import { uid, fmtDateTime, formatTy } from '../domain/util';
+import { uid, fmtDateTime, fmtDate, formatTy } from '../domain/util';
 import { currentSnapshot } from '../domain/property';
 
 function usePropertyParam() {
@@ -77,18 +79,31 @@ function readWithProgress(f: File, on: (pct: number) => void): Promise<ArrayBuff
   return new Promise((res, rej) => { const r = new FileReader(); r.onprogress = (e) => e.lengthComputable && on((e.loaded / e.total) * 100); r.onload = () => res(r.result as ArrayBuffer); r.onerror = () => rej(new Error('Không đọc được tệp')); r.readAsArrayBuffer(f); });
 }
 
+const ASSET_PILL: Record<string, [Tone, string]> = { REVIEW_REQUIRED: ['amber', 'Chờ duyệt'], APPROVED: ['green', 'Đã duyệt'], REJECTED: ['red', 'Từ chối'], STALE: ['gray', 'Dữ liệu cũ'] };
+const rightsOk = (a: Asset) => a.rightsStatus === 'OWNED' || a.rightsStatus === 'OWNER_CONSENT';
+
 export function ImagesPage() {
   const { db, run } = useStore();
   const { pid, setPid, list } = usePropertyParam();
   const [review, setReview] = useState<Asset | null>(null);
   const [drag, setDrag] = useState<string | null>(null);
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [rights, setRights] = useState('');
+  const [kind, setKind] = useState('');
+  const [checked, setChecked] = useState<string[]>([]);
+  const [selId, setSelId] = useState<string | null>(null);
   const p = db.properties.find((x) => x.id === pid);
   const originals = db.assets.filter((a) => a.propertyId === pid && a.type === 'IMAGE' && !a.parentId).sort((a, b) => a.order - b.order);
   const derivs = db.assets.filter((a) => a.propertyId === pid && a.type === 'IMAGE' && a.parentId);
+  const shown = [...(kind === 'deriv' ? [] : originals), ...(kind === 'orig' ? [] : derivs)]
+    .filter((a) => !rights || (rights === 'ok' ? rightsOk(a) : rights === 'demo' ? a.rightsStatus === 'DEMO_SAMPLE' : !rightsOk(a)));
+  const sel = shown.find((a) => a.id === selId) ?? shown[0] ?? null;
+  useEffect(() => { setChecked([]); setSelId(null); }, [pid]);
   const sug = suggestCover(db, pid);
   const others = db.assets.filter((a) => a.propertyId !== pid && a.type === 'IMAGE' && !a.parentId && a.status !== 'REJECTED');
+  const move = (a: Asset, dir: -1 | 1) => { const ids = originals.map((x) => x.id); const i = ids.indexOf(a.id); const j = i + dir; if (j < 0 || j >= ids.length) return; [ids[i], ids[j]] = [ids[j], ids[i]]; run((d, c) => reorderAssets(d, c, pid, ids), 'Đã đổi thứ tự'); };
   const onDrop = (targetId: string) => {
-    if (!drag || drag === targetId) return;
+    if (!drag || drag === targetId || !originals.some((a) => a.id === targetId)) return;
     const ids = originals.map((a) => a.id).filter((x) => x !== drag);
     ids.splice(ids.indexOf(targetId), 0, drag);
     run((d, c) => reorderAssets(d, c, pid, ids), 'Đã sắp xếp lại');
@@ -96,36 +111,73 @@ export function ImagesPage() {
   };
   return (
     <>
-      <PageHeader title="Thư viện ảnh theo nhà" id="S16" desc="Ảnh gắn mã nhà, kiểm quyền & ảnh thực. Ảnh căn khác không dùng được nếu chưa xác minh liên kết." actions={<select value={pid} onChange={(e) => setPid(e.target.value)} style={{ width: 'auto' }} aria-label="Chọn nhà">{list.map((x) => <option key={x.id} value={x.id}>{x.code} · {x.area}</option>)}</select>} />
-      {p && <UploadForm pid={pid} type="IMAGE" />}
-      <Card title={`Ảnh gốc ${p?.code ?? ''} (${originals.length})`} actions={sug && <span className="small muted">Gợi ý ảnh đại diện: {sug.filename} <Btn small onClick={() => run((d, c) => setCover(d, c, pid, sug.id), 'Đã chọn ảnh đại diện')}>Dùng</Btn></span>}>
-        {originals.length === 0 ? <Empty>Chưa có ảnh. Tải ảnh thực tế ở trên.</Empty> : <div className="media-grid">
-          {originals.map((a) => (
-            <div key={a.id} className={`media-card${drag === a.id ? ' dragging' : ''}`} draggable onDragStart={() => setDrag(a.id)} onDragOver={(e) => e.preventDefault()} onDrop={() => onDrop(a.id)} aria-label={`Ảnh ${a.filename}`}>
-              <Thumb asset={a} />
-              <div className="row between gap"><strong className="small" style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{a.filename}</strong>{p?.coverAssetId === a.id && <Badge s="APPROVED" label="Đại diện" />}</div>
-              <div className="row gap wrap"><Badge s={a.status} /><Badge s={a.rightsStatus === 'DEMO_SAMPLE' ? 'DEMO_SAMPLE' : a.rightsStatus === 'OWNED' || a.rightsStatus === 'OWNER_CONSENT' ? 'PASS' : 'FAIL'} label={RIGHTS_LABELS[a.rightsStatus]} />{a.privacyFlags.length > 0 && <Badge s="FAIL" label="Riêng tư" />}</div>
-              <span className="muted">{a.width}×{a.height} · {Math.round(a.bytes / 1024)} KB</span>
-              <div className="row gap wrap">
-                <Btn small onClick={() => setReview(a)}>Duyệt…</Btn>
-                {a.blobKey && <Link className="btn btn-sm" to={`/marketing/media/images/${a.id}/edit`}>Chỉnh</Link>}
-                {a.status === 'APPROVED' && p?.coverAssetId !== a.id && <Btn small onClick={() => run((d, c) => setCover(d, c, pid, a.id), 'Đã chọn ảnh đại diện')}>Đặt đại diện</Btn>}
-              </div>
-              <div className="row gap"><Btn small variant="ghost" aria-label="Lên" onClick={() => { const ids = originals.map((x) => x.id); const i = ids.indexOf(a.id); if (i > 0) { [ids[i - 1], ids[i]] = [ids[i], ids[i - 1]]; run((d, c) => reorderAssets(d, c, pid, ids)); } }}>↑</Btn><Btn small variant="ghost" aria-label="Xuống" onClick={() => { const ids = originals.map((x) => x.id); const i = ids.indexOf(a.id); if (i < ids.length - 1) { [ids[i + 1], ids[i]] = [ids[i], ids[i + 1]]; run((d, c) => reorderAssets(d, c, pid, ids)); } }}>↓</Btn></div>
+      <PageHeader title="Thư viện ảnh" id="S16" actions={<Btn variant="primary" className="btn-lg" aria-expanded={uploadOpen} onClick={() => setUploadOpen((v) => !v)}><Icon name="download" size={21} style={{ transform: 'rotate(180deg)' }} />Tải ảnh lên</Btn>} />
+      <div className="filters boxed">
+        <FilterSelect icon="house" value={pid} onChange={setPid} options={list.map((x) => [x.id, `${x.code} · ${x.area}`] as [string, string])} />
+        <FilterSelect value={rights} onChange={setRights} options={[['', 'Quyền sử dụng'], ['ok', 'Đã xác minh quyền'], ['no', 'Chưa xác minh'], ['demo', 'Ảnh minh họa (mẫu)']]} />
+        <FilterSelect value={kind} onChange={setKind} options={[['', 'Ảnh gốc / dẫn xuất'], ['orig', 'Chỉ ảnh gốc'], ['deriv', 'Chỉ bản dẫn xuất']]} />
+        {checked.length > 0 && <span className="row gap" style={{ marginLeft: 'auto' }}>Đã chọn <strong>{checked.length}</strong> ảnh <Btn small variant="ghost" onClick={() => setChecked([])}>Bỏ chọn</Btn></span>}
+      </div>
+      {uploadOpen && p && <UploadForm pid={pid} type="IMAGE" />}
+      <div className="lib-layout">
+        <section className="panel">
+          {shown.length === 0 ? <Empty>Chưa có ảnh khớp bộ lọc. Bấm “Tải ảnh lên” để thêm ảnh thực tế của căn.</Empty> : (
+            <div className="lib-grid">
+              {shown.map((a) => {
+                const pill = ASSET_PILL[a.status] ?? ['gray', a.status];
+                return (
+                  <div key={a.id} className={`lib-card${sel?.id === a.id ? ' sel' : ''}${drag === a.id ? ' dragging' : ''}`} draggable={!a.parentId} onDragStart={() => setDrag(a.id)} onDragOver={(e) => e.preventDefault()} onDrop={() => onDrop(a.id)}
+                    onClick={() => setSelId(a.id)} role="button" tabIndex={0} aria-pressed={sel?.id === a.id} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelId(a.id); } }} aria-label={`Ảnh ${a.filename}`}>
+                    <Photo asset={a} />
+                    <div className="lc-row">
+                      <input type="checkbox" aria-label={`Chọn ${a.filename}`} checked={checked.includes(a.id)} onClick={(e) => e.stopPropagation()} onChange={(e) => setChecked(e.target.checked ? [...checked, a.id] : checked.filter((x) => x !== a.id))} />
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.filename}</span>
+                      {p?.coverAssetId === a.id && <Pill tone="green" icon="star">Đại diện</Pill>}
+                    </div>
+                    <div className="lc-foot" onClick={(e) => e.stopPropagation()}>
+                      <Pill tone={pill[0]}>{a.parentId ? `${pill[1]} · ${a.transform?.kind ?? 'dẫn xuất'}` : pill[1]}</Pill>
+                      <MoreMenu items={[
+                        { label: 'Duyệt ảnh…', onClick: () => setReview(a) },
+                        ...(a.blobKey && !a.parentId ? [{ label: 'Chỉnh / tạo bản dẫn xuất', to: `/marketing/media/images/${a.id}/edit` }] : []),
+                        ...(a.status === 'APPROVED' && p?.coverAssetId !== a.id && !a.parentId ? [{ label: 'Đặt làm ảnh đại diện', onClick: () => run((d, c) => setCover(d, c, pid, a.id), 'Đã chọn ảnh đại diện') }] : []),
+                        ...(!a.parentId ? [{ label: 'Lên trước', onClick: () => move(a, -1) }, { label: 'Xuống sau', onClick: () => move(a, 1) }] : []),
+                        ...(a.parentId ? [{ label: 'Xóa bản dẫn xuất', danger: true, onClick: () => run((d, c) => deleteDerivative(d, c, a.id), 'Đã xóa bản dẫn xuất') }] : []),
+                      ]} />
+                    </div>
+                  </div>
+                );
+              })}
             </div>
-          ))}
-        </div>}
-        <p className="muted small">Kéo thả hoặc dùng ↑↓ để đổi thứ tự. Ảnh đại diện chỉ chọn từ ảnh đã duyệt; không sửa ảnh gốc.</p>
-      </Card>
-      <Card title={`Bản dẫn xuất (${derivs.length})`}>
-        {derivs.length === 0 ? <Empty>Chưa có bản dẫn xuất. Mở “Chỉnh” trên ảnh gốc đã tải.</Empty> : <div className="media-grid">{derivs.map((a) => (
-          <div key={a.id} className="media-card"><Thumb asset={a} /><div className="small"><strong>{a.transform?.kind}</strong> {a.transform?.ratio} {a.width}×{a.height}</div><div className="row gap wrap"><Badge s={a.status} />{a.snapshotRevision !== null && <Badge s="DRAFT" label={`giá r${a.snapshotRevision}`} />}{a.sampleFlag && <Badge s="PENDING" label="chữ tạm" />}</div>
-            <div className="row gap wrap"><Btn small onClick={() => setReview(a)}>Duyệt…</Btn><Btn small variant="danger" onClick={() => run((d, c) => deleteDerivative(d, c, a.id), 'Đã xóa bản dẫn xuất')}>Xóa</Btn></div></div>))}</div>}
-      </Card>
-      {others.length > 0 && <Card title="Ảnh của căn khác (không dùng được cho căn này)">
-        <div className="media-grid">{others.slice(0, 12).map((a) => <div key={a.id} className="media-card"><Thumb asset={a} /><span className="small">{db.properties.find((x) => x.id === a.propertyId)?.code} · {a.filename}</span>
+          )}
+          <p className="muted small" style={{ marginBottom: 0 }}>Kéo thả ảnh gốc để đổi thứ tự. Ảnh đại diện chỉ chọn từ ảnh đã duyệt; không sửa ảnh gốc. Ảnh mẫu luôn gắn nhãn “Ảnh minh họa” và không được dùng để đăng như ảnh thật.</p>
+        </section>
+        <Panel title="Ảnh đã chọn">
+          {!sel ? <Empty>Chọn một ảnh để xem chi tiết.</Empty> : (
+            <>
+              <Photo asset={sel} w="100%" h={240} />
+              <div className="kv-rows" style={{ marginTop: '.6rem' }}>
+                <div><Icon name="house" size={20} />Mã nhà<b>{p?.code}</b></div>
+                <div><Icon name="image" size={20} />Nguồn<span className="val">{sel.rightsStatus === 'DEMO_SAMPLE' ? 'ảnh minh họa' : sel.source || '—'}</span></div>
+                <div><Icon name="shield" size={20} />Quyền sử dụng<span className="val">{rightsOk(sel) ? <Pill tone="green">đã xác minh</Pill> : <Pill tone="amber">chưa xác minh</Pill>}</span></div>
+                <div><Icon name="calendar" size={20} />Ngày tải lên<b>{fmtDate(sel.createdAt)}</b></div>
+                <div><Icon name="checkCircle" size={20} />Trạng thái<span className="val"><Pill tone={(ASSET_PILL[sel.status] ?? ['gray'])[0] as Tone}>{(ASSET_PILL[sel.status] ?? ['', sel.status])[1]}</Pill></span></div>
+                {sel.privacyFlags.length > 0 && <div><Icon name="alertTri" size={20} />Riêng tư<span className="val"><Pill tone="red">{sel.privacyFlags.join(', ')}</Pill></span></div>}
+              </div>
+              <div className="stack" style={{ marginTop: '1rem' }}>
+                <Btn variant="primary" className="btn-lg btn-disabled-soft" disabled={sel.status !== 'APPROVED' || !!sel.parentId || p?.coverAssetId === sel.id} onClick={() => run((d, c) => setCover(d, c, pid, sel.id), 'Đã chọn ảnh đại diện')}><Icon name="star" size={20} />{p?.coverAssetId === sel.id ? 'Đang là ảnh đại diện' : 'Đặt đại diện'}</Btn>
+                {sel.status !== 'APPROVED' && <p className="small muted" style={{ margin: 0, display: 'flex', gap: '.4rem' }}><Icon name="info" size={18} />Chỉ có thể đặt đại diện sau khi ảnh được duyệt.</p>}
+                <Btn onClick={() => setReview(sel)}><Icon name="checkSquare" size={19} />Duyệt ảnh…</Btn>
+                {sug && sug.id !== p?.coverAssetId && <p className="small muted" style={{ margin: 0 }}>Gợi ý ảnh đại diện: <button className="link-btn" onClick={() => setSelId(sug.id)}>{sug.filename}</button></p>}
+              </div>
+            </>
+          )}
+        </Panel>
+      </div>
+      {others.length > 0 && <details className="panel mt">
+        <summary className="panel-head" style={{ cursor: 'pointer' }}><h2>Ảnh của căn khác ({others.length}) – không dùng được cho căn này</h2></summary>
+        <div className="media-grid">{others.slice(0, 12).map((a) => <div key={a.id} className="media-card"><Photo asset={a} w="100%" h={110} /><span className="small">{db.properties.find((x) => x.id === a.propertyId)?.code} · {a.filename}</span>
           <Btn small onClick={() => { if (confirm('Chỉ chuyển nếu đã xác minh đây là CÙNG MỘT CĂN (VD: gộp trùng). Tiếp tục?')) run((d, c) => relinkAsset(d, c, a.id, pid, true), 'Đã chuyển ảnh (cần duyệt lại)'); }}>Chuyển (đã xác minh liên kết)…</Btn></div>)}</div>
-      </Card>}
+      </details>}
       <ReviewModal asset={review} onClose={() => setReview(null)} />
     </>
   );

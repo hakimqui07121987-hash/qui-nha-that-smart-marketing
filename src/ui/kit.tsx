@@ -3,15 +3,15 @@ import { Link } from 'react-router-dom';
 import { blobUrl } from '../lib/idb';
 import type { Asset } from '../domain/types';
 
-export function PageHeader({ title, id, desc, actions }: { title: string; id?: string; desc?: React.ReactNode; actions?: React.ReactNode }) {
+export function PageHeader({ title, id, desc, actions, badge }: { title: string; id?: string; desc?: React.ReactNode; actions?: React.ReactNode; badge?: React.ReactNode }) {
   useEffect(() => { document.title = `${title} · Quí Nhà Thật Smart Marketing`; }, [title]);
   return (
     <div className="page-head">
       <div>
-        <h1>{title} {id && <span className="screen-id">{id}</span>}</h1>
-        {desc && <p className="muted">{desc}</p>}
+        <div className="title-row"><h1 data-screen={id}>{title}</h1>{badge}</div>
+        {desc && <p className="desc">{desc}</p>}
       </div>
-      {actions && <div className="row gap wrap">{actions}</div>}
+      {actions && <div className="actions">{actions}</div>}
     </div>
   );
 }

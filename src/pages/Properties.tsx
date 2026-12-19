@@ -1,89 +1,134 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useStore } from '../store';
-import { PageHeader, Card, Btn, Badge, Field, Empty, Modal, KeyVal, Confirm, Thumb, Tabs } from '../ui/kit';
+import { PageHeader, Card, Btn, Badge, Field, Empty, Modal, KeyVal, Confirm, Thumb, Tabs, STATUS_VI, download } from '../ui/kit';
+import { Icon } from '../ui/icons';
+import { PropPhoto, Pill, MoreMenu, FilterSelect, SearchBox } from '../ui/shared';
+import { verifyPill, canCreatePost } from './common';
 import type { Property, PropertyQuery, PublicFacts, VerificationItemKey, StopReason } from '../domain/types';
 import {
   AREAS, PROPERTY_TYPES, SEGMENT, queryProperties, verificationStatus, VERIFICATION_ITEMS, submitVerification, applyPropertyChange, createProperty,
   previewSync, applySync, simulateCrmChange, computePriority, stopMarketing, stopLabel, FACT_LABELS, publicFacts,
 } from '../domain/property';
-import { formatTy, fmtDateTime, fmtDate, parsePriceVnd, parseNum, uid, isoToVnLocal, vnLocalToIso, addDays, formatVnd, audit } from '../domain/util';
+import { formatTy, fmtDateTime, fmtDate, parsePriceVnd, parseNum, uid, isoToVnLocal, vnLocalToIso, addDays, formatVnd, audit, toCsv } from '../domain/util';
 import { CHANNEL_LABELS, latestVersion } from '../domain/content';
 
 const STATUSES = ['STAGING', 'PENDING_VERIFICATION', 'VERIFIED', 'STALE', 'STOPPED'];
+
+const PAGE = 10;
+const SEGMENTS: Record<string, [number | null, number | null]> = { core: [3_800_000_000, 6_500_000_000], up: [6_500_000_001, 12_000_000_000], premium: [12_000_000_001, null] };
 
 export function PropertiesPage() {
   const { db, now, run } = useStore();
   const nav = useNavigate();
   const [q, setQ] = useState<PropertyQuery>({});
-  const [priceMin, setPriceMin] = useState(''); const [priceMax, setPriceMax] = useState('');
+  const [segment, setSegment] = useState('');
+  const [verify, setVerify] = useState('');
+  const [adv, setAdv] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
+  const [addMenu, setAddMenu] = useState(false);
   const [filterName, setFilterName] = useState('');
-  const query: PropertyQuery = { ...q, priceMin: priceMin ? parsePriceVnd(priceMin) : null, priceMax: priceMax ? parsePriceVnd(priceMax) : null };
+  const [sel, setSel] = useState<string[]>([]);
+  const [page, setPage] = useState(1);
+  const seg = SEGMENTS[segment];
+  const query: PropertyQuery = { ...q, priceMin: seg ? seg[0] : q.priceMin ?? null, priceMax: seg ? seg[1] : q.priceMax ?? null };
   const res = useMemo(() => queryProperties(db, query), [db, JSON.stringify(query)]);
-  const rows = res.matches.filter((p) => !p.mergedInto);
+  const all = [...res.matches, ...(segment ? [] : res.unknownPrice)].filter((p) => !p.mergedInto)
+    .filter((p) => {
+      if (!verify) return true;
+      const ok = canCreatePost(db, p, now);
+      return verify === 'ok' ? ok : verify === 'no' ? !ok && p.status !== 'STOPPED' : p.status === 'STOPPED';
+    })
+    .sort((a, b) => a.code.localeCompare(b.code));
+  const pages = Math.max(1, Math.ceil(all.length / PAGE));
+  const cur = Math.min(page, pages);
+  const rows = all.slice((cur - 1) * PAGE, cur * PAGE);
   const setArea = (a: string) => setQ((x) => ({ ...x, areas: x.areas?.includes(a) ? x.areas.filter((y) => y !== a) : [...(x.areas ?? []), a] }));
+  const allSel = rows.length > 0 && rows.every((p) => sel.includes(p.id));
+  const exportSel = () => download('kho-nha-da-chon.csv', toCsv(db.properties.filter((p) => sel.includes(p.id)).map((p) => ({ ma: p.code, khu_vuc: p.area, loai: p.propertyType, gia: p.priceVnd ?? '', dien_tich: p.landM2 ?? '', pn: p.bedrooms ?? '', hem_m: p.alleyMinM ?? '', trang_thai: p.status }))), 'text/csv;charset=utf-8');
   return (
     <>
-      <PageHeader title="Kho nhà marketing" id="S03" desc="Nguồn chuẩn là CRM; bản nháp marketing không ghi đè dữ liệu nguồn."
-        actions={<><Btn onClick={() => setSyncOpen(true)}>Đồng bộ CRM…</Btn><Link className="btn" to="/marketing/import">Nhập tin nguồn</Link><Btn variant="primary" onClick={() => setCreateOpen(true)}>+ Thêm nhà</Btn></>} />
-      <Card title="Bộ lọc">
+      <PageHeader title="Kho nhà marketing" id="S03"
+        actions={<>
+          <Btn className="btn-lg" onClick={() => setSyncOpen(true)}><Icon name="refresh" size={22} />Đồng bộ CRM</Btn>
+          <div className="more">
+            <button type="button" className="btn btn-create btn-lg" aria-haspopup="menu" aria-expanded={addMenu} onClick={() => setAddMenu((v) => !v)}><Icon name="plus" size={22} />Nhập nguồn</button>
+            {addMenu && <div className="more-menu" role="menu" onMouseLeave={() => setAddMenu(false)}>
+              <Link role="menuitem" to="/marketing/import">Nhập từ tệp CSV/Excel hoặc văn bản</Link>
+              <button role="menuitem" type="button" onClick={() => { setAddMenu(false); setCreateOpen(true); }}>Thêm nhà thủ công</button>
+              <Link role="menuitem" to="/marketing/duplicates">Xử lý nguồn trùng</Link>
+              <Link role="menuitem" to="/marketing/properties/priority">Ưu tiên nguồn quảng bá</Link>
+            </div>}
+          </div>
+        </>} />
+      <div className="filters boxed">
+        <SearchBox value={q.text ?? ''} onChange={(v) => { setQ({ ...q, text: v }); setPage(1); }} placeholder="Tìm mã nhà, khu vực" />
+        <FilterSelect value={segment} onChange={(v) => { setSegment(v); setPage(1); }} options={[['', 'Phân khúc'], ['core', 'Lõi 3,8–6,5 tỷ'], ['up', 'Nâng cấp 6,5–12 tỷ'], ['premium', 'Chọn lọc trên 12 tỷ']]} />
+        <FilterSelect value={q.status ?? ''} onChange={(v) => { setQ({ ...q, status: v || undefined }); setPage(1); }} options={[['', 'Tình trạng'], ...STATUSES.map((s) => [s, STATUS_VI[s] ?? s] as [string, string])]} />
+        <FilterSelect value={verify} onChange={(v) => { setVerify(v); setPage(1); }} options={[['', 'Xác minh'], ['ok', 'Đạt cổng xác minh'], ['no', 'Chưa đạt / cần xác minh'], ['stop', 'Đã cọc / dừng']]} />
+        <FilterSelect value={q.types?.[0] ?? ''} onChange={(v) => { setQ({ ...q, types: v ? [v] : [] }); setPage(1); }} options={[['', 'Loại nhà'], ...PROPERTY_TYPES.map((t) => [t, t] as [string, string])]} />
+      </div>
+      <div className="row between wrap" style={{ margin: '-.4rem 0 .8rem' }}>
+        <button className="btn btn-ghost btn-sm" aria-expanded={adv} onClick={() => setAdv((v) => !v)}><Icon name="sliders" size={16} />Lọc nâng cao</button>
+        {sel.length > 0 && <div className="row gap"><span className="small">Đã chọn <strong>{sel.length}</strong> nhà</span><Btn small onClick={exportSel}>Xuất CSV</Btn><Btn small variant="ghost" onClick={() => setSel([])}>Bỏ chọn</Btn></div>}
+      </div>
+      {adv && <Card className="mb">
         <div className="grid g4">
-          <Field label="Tìm (có/không dấu)"><input value={q.text ?? ''} onChange={(e) => setQ({ ...q, text: e.target.value })} placeholder="VD: tam binh hem 5m" /></Field>
-          <Field label="Giá từ" hint="VD: 3,8 tỷ"><input value={priceMin} onChange={(e) => setPriceMin(e.target.value)} placeholder="3,8 tỷ" /></Field>
-          <Field label="Giá đến"><input value={priceMax} onChange={(e) => setPriceMax(e.target.value)} placeholder="6,5 tỷ" /></Field>
-          <Field label="Loại nhà"><select value={q.types?.[0] ?? ''} onChange={(e) => setQ({ ...q, types: e.target.value ? [e.target.value] : [] })}><option value="">Tất cả</option>{PROPERTY_TYPES.map((t) => <option key={t}>{t}</option>)}</select></Field>
           <Field label="Hẻm tối thiểu (m)"><input type="number" min={0} step={0.5} value={q.alleyMin ?? ''} onChange={(e) => setQ({ ...q, alleyMin: e.target.value ? Number(e.target.value) : null })} /></Field>
           <Field label="Diện tích tối thiểu (m²)"><input type="number" min={0} value={q.landMin ?? ''} onChange={(e) => setQ({ ...q, landMin: e.target.value ? Number(e.target.value) : null })} /></Field>
-          <Field label="Trạng thái"><select value={q.status ?? ''} onChange={(e) => setQ({ ...q, status: e.target.value || undefined })}><option value="">Tất cả</option>{STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}</select></Field>
           <Field label="Tag"><input value={q.tag ?? ''} onChange={(e) => setQ({ ...q, tag: e.target.value || undefined })} /></Field>
+          <Field label="Lưu bộ lọc"><div className="row gap"><input placeholder="Tên bộ lọc" value={filterName} onChange={(e) => setFilterName(e.target.value)} aria-label="Tên bộ lọc" /><Btn small disabled={!filterName.trim()} onClick={() => run((d) => { d.savedFilters.push({ id: uid('flt'), name: filterName.trim(), query: { ...query } }); }, 'Đã lưu bộ lọc') && setFilterName('')}>Lưu</Btn></div></Field>
         </div>
         <div className="row gap wrap" style={{ marginTop: '.6rem' }}>
           <span className="small muted">Khu vực:</span>
           {AREAS.slice(0, 11).map((a) => <button key={a} className={`btn btn-sm ${q.areas?.includes(a) ? 'btn-primary' : ''}`} onClick={() => setArea(a)} aria-pressed={!!q.areas?.includes(a)}>{a}</button>)}
-          <Btn small variant="ghost" onClick={() => { setQ({ areas: ['Tam Bình'], types: ['Nhà phố hẻm'] }); setPriceMin('3,8 tỷ'); setPriceMax('6,5 tỷ'); }}>Phân khúc lõi Tam Bình</Btn>
-          <Btn small variant="ghost" onClick={() => { setQ({}); setPriceMin(''); setPriceMax(''); }}>Xóa lọc</Btn>
+          <Btn small variant="ghost" onClick={() => { setQ({ areas: ['Tam Bình'], types: ['Nhà phố hẻm'] }); setSegment('core'); }}>Phân khúc lõi Tam Bình</Btn>
+          <Btn small variant="ghost" onClick={() => { setQ({}); setSegment(''); setVerify(''); }}>Xóa lọc</Btn>
         </div>
-        <div className="row gap wrap" style={{ marginTop: '.6rem' }}>
-          <input style={{ maxWidth: 220 }} placeholder="Tên bộ lọc" value={filterName} onChange={(e) => setFilterName(e.target.value)} aria-label="Tên bộ lọc" />
-          <Btn small disabled={!filterName.trim()} onClick={() => run((d) => { d.savedFilters.push({ id: uid('flt'), name: filterName.trim(), query: { ...query } }); }, 'Đã lưu bộ lọc') && setFilterName('')}>Lưu bộ lọc</Btn>
-          {db.savedFilters.map((f) => <span className="chip" key={f.id}><button style={{ color: 'var(--navy)' }} onClick={() => { setQ(f.query); setPriceMin(f.query.priceMin ? formatTy(f.query.priceMin) : ''); setPriceMax(f.query.priceMax ? formatTy(f.query.priceMax) : ''); }}>{f.name}</button><button aria-label={`Xóa ${f.name}`} onClick={() => run((d) => { d.savedFilters = d.savedFilters.filter((x) => x.id !== f.id); })}>✕</button></span>)}
+        {db.savedFilters.length > 0 && <div className="row gap wrap" style={{ marginTop: '.5rem' }}>{db.savedFilters.map((f) => <span className="chip" key={f.id}><button style={{ color: 'var(--g-800)', border: 0, background: 'none', cursor: 'pointer' }} onClick={() => { setQ(f.query); setSegment(''); }}>{f.name}</button><button aria-label={`Xóa ${f.name}`} onClick={() => run((d) => { d.savedFilters = d.savedFilters.filter((x) => x.id !== f.id); })}>✕</button></span>)}</div>}
+      </Card>}
+      <section className="panel">
+        {all.length === 0 ? <Empty>Không có nhà khớp bộ lọc.</Empty> : (
+          <div className="table-wrap"><table className="dtable"><thead><tr>
+            <th style={{ width: 44 }}><input type="checkbox" aria-label="Chọn tất cả trang này" checked={allSel} onChange={(e) => setSel(e.target.checked ? Array.from(new Set([...sel, ...rows.map((p) => p.id)])) : sel.filter((x) => !rows.some((p) => p.id === x)))} style={{ width: 20, height: 20 }} /></th>
+            <th>Mã nhà</th><th>Hình ảnh</th><th>Khu vực</th><th>Giá chào</th><th>Diện tích</th><th>PN</th><th>Xác minh</th><th>Hành động</th>
+          </tr></thead><tbody>
+            {rows.map((p) => (
+              <tr key={p.id}>
+                <td><input type="checkbox" aria-label={`Chọn ${p.code}`} checked={sel.includes(p.id)} onChange={(e) => setSel(e.target.checked ? [...sel, p.id] : sel.filter((x) => x !== p.id))} style={{ width: 20, height: 20 }} /></td>
+                <td><Link className="code-link" to={`/marketing/properties/${p.id}`}>{p.code}</Link></td>
+                <td><PropPhoto db={db} propertyId={p.id} w={130} h={76} /></td>
+                <td>{p.area}</td>
+                <td>{p.priceVnd === null ? <Pill tone="amber">Chưa có giá</Pill> : formatTy(p.priceVnd)}</td>
+                <td>{p.landM2 ?? '?'} m²</td>
+                <td>{p.bedrooms ?? '?'} PN</td>
+                <td>{verifyPill(db, p, now)}</td>
+                <td><div className="row gap">
+                  {canCreatePost(db, p, now) ? <Link className="btn btn-primary btn-sm" style={{ minWidth: 104, minHeight: 38, fontSize: '1rem' }} to={`/marketing/composer?property=${p.id}`}>Tạo tin</Link> : <span style={{ minWidth: 104 }} />}
+                  <MoreMenu items={[
+                    { label: 'Xem chi tiết', to: `/marketing/properties/${p.id}` },
+                    { label: 'Xác minh 7 mục', to: `/marketing/properties/${p.id}/verification` },
+                    { label: 'Thư viện ảnh', to: `/marketing/media/images?property=${p.id}` },
+                    { label: 'Dừng quảng bá…', to: `/marketing/properties/${p.id}/stop`, danger: true },
+                  ]} />
+                </div></td>
+              </tr>
+            ))}
+          </tbody></table></div>
+        )}
+        <div className="row between wrap" style={{ marginTop: '1rem' }}>
+          <span>Hiển thị {all.length ? (cur - 1) * PAGE + 1 : 0} – {Math.min(cur * PAGE, all.length)} trên {all.length} nhà</span>
+          <div className="pager">
+            <button aria-label="Trang trước" disabled={cur <= 1} onClick={() => setPage(cur - 1)}><Icon name="chevronLeft" size={20} /></button>
+            {Array.from({ length: pages }, (_, i) => <button key={i} className={i + 1 === cur ? 'active' : ''} aria-current={i + 1 === cur ? 'page' : undefined} onClick={() => setPage(i + 1)}>{i + 1}</button>)}
+            <button aria-label="Trang sau" disabled={cur >= pages} onClick={() => setPage(cur + 1)}><Icon name="chevronRight" size={20} /></button>
+          </div>
         </div>
-      </Card>
-      <Card title={`Kết quả (${rows.length})`}>
-        {rows.length === 0 ? <Empty>Không có nhà khớp bộ lọc.</Empty> : <PropertyTable rows={rows} />}
-        {res.unknownPrice.length > 0 && <>
-          <h3>Chưa có giá ({res.unknownPrice.length}) <Badge s="UNKNOWN" label="Giá chưa biết – không quy đổi" tone="amber" /></h3>
-          <PropertyTable rows={res.unknownPrice} />
-        </>}
-      </Card>
+      </section>
       <SyncModal open={syncOpen} onClose={() => setSyncOpen(false)} />
       <CreatePropertyModal open={createOpen} onClose={() => setCreateOpen(false)} onCreated={(id) => nav(`/marketing/properties/${id}`)} />
     </>
-  );
-}
-
-function PropertyTable({ rows }: { rows: Property[] }) {
-  const { db, now } = useStore();
-  return (
-    <div className="table-wrap"><table><thead><tr><th>Ảnh</th><th>Mã</th><th>Khu vực / loại</th><th>Giá chính chủ</th><th>DT · PN · hẻm</th><th>Xác minh</th><th>Trạng thái</th></tr></thead><tbody>
-      {rows.map((p) => {
-        const vs = verificationStatus(db, p, now);
-        const cover = db.assets.find((a) => a.id === p.coverAssetId) ?? db.assets.find((a) => a.propertyId === p.id && a.type === 'IMAGE' && !a.parentId);
-        return (
-          <tr key={p.id}>
-            <td><Thumb asset={cover} size={64} /></td>
-            <td><Link to={`/marketing/properties/${p.id}`}><strong>{p.code}</strong></Link><div className="small muted">{p.crmPropertyId ?? 'không CRM'} · r{p.revision}</div></td>
-            <td>{p.area}<div className="small muted">{p.propertyType}</div></td>
-            <td>{p.priceVnd === null ? <Badge s="x" label="Chưa có giá" tone="amber" /> : <strong>{formatTy(p.priceVnd)}</strong>}{p.priceVnd !== null && (p.priceVnd < SEGMENT.min || p.priceVnd > SEGMENT.max) && <div className="small muted">ngoài phân khúc lõi</div>}</td>
-            <td className="small">{p.landM2 ?? '?'} m² · {p.bedrooms ?? '?'} PN · hẻm {p.alleyMinM ?? '?'} m</td>
-            <td>{vs.eligible ? <Badge s="PASS" label="Đạt cổng" /> : <span className="small err-text">{vs.blockingReasons[0]}</span>}</td>
-            <td><Badge s={p.status} />{p.stopReason && <div className="small muted">{stopLabel(p.stopReason)}</div>}</td>
-          </tr>
-        );
-      })}
-    </tbody></table></div>
   );
 }
 

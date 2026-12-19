@@ -6,30 +6,80 @@ import type { Task } from '../domain/types';
 import { updatePostLink, resolvePostAction, createRepostDraft } from '../domain/schedule';
 import { recordMetric, postMetric } from '../domain/analytics';
 import { applyPropertyChange, runExpiryCheck, stopLabel } from '../domain/property';
-import { CHANNEL_LABELS } from '../domain/content';
-import { fmtDateTime, formatTy, toCsv, addDays, parsePriceVnd, uid, nowIso, vnLocalToIso, isoToVnLocal } from '../domain/util';
+import { CHANNEL_LABELS, latestVersion } from '../domain/content';
+import { Icon, CHANNEL_SHORT } from '../ui/icons';
+import { StatCard, PropPhoto, ChannelCell, MoreMenu, FilterSelect, SearchBox } from '../ui/shared';
+import { postPill } from './common';
+import { fmtDateTime, fmtDate, formatTy, toCsv, addDays, parsePriceVnd, uid, nowIso, vnLocalToIso, isoToVnLocal } from '../domain/util';
+
+const TABS: [string, string, string[] | null][] = [
+  ['all', 'Tất cả', null],
+  ['active', 'Đang hoạt động', ['ACTIVE', 'UPDATED', 'PENDING_EVIDENCE']],
+  ['update', 'Cần cập nhật', ['NEEDS_UPDATE', 'NEEDS_REMOVAL', 'UNKNOWN']],
+  ['removed', 'Đã gỡ', ['REMOVED']],
+];
 
 export function PostsPage() {
-  const { db, now } = useStore();
-  const [status, setStatus] = useState('');
-  const [prop, setProp] = useState('');
+  const { db } = useStore();
+  const [tab, setTab] = useState('all');
+  const [q, setQ] = useState('');
   const [channel, setChannel] = useState('');
-  const posts = db.posts.filter((p) => (!status || p.status === status) && (!prop || p.propertyId === prop) && (!channel || db.targets.find((t) => t.id === p.targetId)?.platform === channel));
+  const [mode, setMode] = useState('');
+  const tabStates = TABS.find((t) => t[0] === tab)?.[2] ?? null;
+  const text = q.trim().toLowerCase();
+  const posts = [...db.posts].sort((a, b) => b.confirmedAt.localeCompare(a.confirmedAt)).filter((p) => {
+    const t = db.targets.find((x) => x.id === p.targetId);
+    const pr = db.properties.find((x) => x.id === p.propertyId);
+    return (!tabStates || tabStates.includes(p.status))
+      && (!channel || (t?.platform ?? '').split('_')[0] === channel)
+      && (!mode || p.mode === mode)
+      && (!text || [p.code, pr?.code, pr?.area, p.snapshot.title].some((s) => (s ?? '').toLowerCase().includes(text)));
+  });
+  const needPrice = db.posts.filter((p) => p.status === 'NEEDS_UPDATE').length;
+  const pending = db.contents.filter((c) => latestVersion(db, c.id).status === 'REVIEW_PENDING');
   const exportCsv = () => download('lich-su-dang-tin.csv', toCsv(posts.map((p) => { const t = db.targets.find((x) => x.id === p.targetId); return { ma_bai: p.code, ma_nha: db.properties.find((x) => x.id === p.propertyId)?.code ?? '', kenh: t ? CHANNEL_LABELS[t.platform] : '', dich: t?.displayName ?? '', che_do: p.mode, xac_nhan: p.confirmationType, thoi_diem: p.confirmedAt, tieu_de: p.snapshot.title, gia_luc_dang: p.snapshot.priceVnd ?? '', url: p.url ?? '', remote_id: p.remoteId ?? '', trang_thai: p.status }; })), 'text/csv;charset=utf-8');
+  const fams = Array.from(new Set(db.targets.map((t) => t.platform.split('_')[0])));
   return (
     <>
-      <PageHeader title="Danh sách tin đăng và lịch sử" id="S29" desc="Lịch sử bất biến: tiêu đề và giá giữ theo snapshot lúc đăng dù CRM đã đổi." actions={<Btn onClick={exportCsv}>Xuất CSV</Btn>} />
-      <Card>
-        <div className="grid g3" style={{ marginBottom: '.75rem' }}>
-          <Field label="Trạng thái"><select value={status} onChange={(e) => setStatus(e.target.value)}><option value="">Tất cả</option>{['ACTIVE', 'PENDING_EVIDENCE', 'NEEDS_UPDATE', 'NEEDS_REMOVAL', 'UPDATED', 'REMOVED', 'UNKNOWN'].map((s) => <option key={s}>{s}</option>)}</select></Field>
-          <Field label="Mã nhà"><select value={prop} onChange={(e) => setProp(e.target.value)}><option value="">Tất cả</option>{db.properties.map((p) => <option key={p.id} value={p.id}>{p.code}</option>)}</select></Field>
-          <Field label="Kênh"><select value={channel} onChange={(e) => setChannel(e.target.value)}><option value="">Tất cả</option>{Array.from(new Set(db.targets.map((t) => t.platform))).map((k) => <option key={k} value={k}>{CHANNEL_LABELS[k]}</option>)}</select></Field>
+      <PageHeader title="Lịch sử đăng tin" id="S29" actions={<Btn className="btn-lg" onClick={exportCsv}><Icon name="download" size={21} />Xuất CSV</Btn>} />
+      <div className="kpis k3">
+        <StatCard icon="clipboard" value={db.posts.length} label="Tin đã đăng mẫu" />
+        <StatCard icon="tag" tone="amber" value={needPrice} label="Cần cập nhật giá" to="/marketing/tasks/property-changes" />
+        <StatCard icon="clock" tone="amber" value={pending.length} label="Chờ duyệt" to={pending[0] ? `/marketing/review/${pending[0].id}` : '/marketing/composer'} />
+      </div>
+      <section className="panel">
+        <div className="ptabs" role="tablist" aria-label="Lọc theo trạng thái">
+          {TABS.map(([k, l, st]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{l} <span className="muted small">({st ? db.posts.filter((p) => st.includes(p.status)).length : db.posts.length})</span></button>)}
         </div>
-        {posts.length === 0 ? <Empty>Chưa có bài đăng.</Empty> : <div className="table-wrap"><table><thead><tr><th>Bài</th><th>Nhà</th><th>Đích</th><th>Xác nhận</th><th>Giá lúc đăng</th><th>Lượt xem</th><th>Trạng thái</th></tr></thead><tbody>
-          {posts.map((p) => { const t = db.targets.find((x) => x.id === p.targetId); const pr = db.properties.find((x) => x.id === p.propertyId); const views = postMetric(db, p.id, 'views', { from: '2000-01-01', to: addDays(now.toISOString(), 1) }); return (
-            <tr key={p.id}><td><Link to={`/marketing/posts/${p.id}`}><strong>{p.code}</strong></Link><div className="small muted">{fmtDateTime(p.confirmedAt)}</div></td><td>{pr?.code ?? '—'}</td><td className="small">{t?.displayName}</td><td><Badge s={p.confirmationType} /></td><td>{formatTy(p.snapshot.priceVnd)}{pr && pr.priceVnd !== p.snapshot.priceVnd && <div className="small warn-text">hiện {formatTy(pr.priceVnd)}</div>}</td><td>{views.latest ?? 'N/A'}</td><td><Badge s={p.status} /></td></tr>); })}
+        <div className="filters">
+          <SearchBox value={q} onChange={setQ} placeholder="Tìm mã tin, mã nhà, khu vực" />
+          <FilterSelect value={channel} onChange={setChannel} options={[['', 'Tất cả kênh'], ...fams.map((f) => [f, CHANNEL_SHORT[f === 'facebook' ? 'facebook_page' : f === 'zalo' ? 'zalo_personal' : f] ?? f] as [string, string])]} />
+          <FilterSelect value={mode} onChange={setMode} options={[['', 'Tất cả chế độ'], ['MANUAL', 'Thủ công'], ['MOCK', 'Mô phỏng'], ['API', 'API']]} />
+        </div>
+        {posts.length === 0 ? <Empty>Không có tin khớp bộ lọc.</Empty> : <div className="table-wrap"><table className="dtable"><thead><tr><th>Mã tin</th><th>Mã nhà / khu vực</th><th>Kênh</th><th>Giá khi đăng</th><th>Phiên bản</th><th>Ngày đăng</th><th>Trạng thái</th><th aria-label="Thao tác" /></tr></thead><tbody>
+          {posts.map((p) => {
+            const t = db.targets.find((x) => x.id === p.targetId); const pr = db.properties.find((x) => x.id === p.propertyId);
+            const v = db.versions.find((x) => x.id === p.contentVersionId);
+            return (
+              <tr key={p.id}>
+                <td><Link className="code-link" to={`/marketing/posts/${p.id}`}>{p.code}</Link></td>
+                <td><div className="lead-cell"><PropPhoto db={db} propertyId={p.propertyId} w={92} h={58} /><div><strong>{pr?.code ?? '—'}</strong><span>{pr?.area ?? ''}</span></div></div></td>
+                <td><ChannelCell kind={t?.platform ?? ''} />{p.mode === 'MOCK' && <div className="small muted">mô phỏng</div>}</td>
+                <td>{formatTy(p.snapshot.priceVnd)}{pr && pr.priceVnd !== p.snapshot.priceVnd && <div className="small warn-text">hiện {formatTy(pr.priceVnd)}</div>}</td>
+                <td>r{v?.versionNo ?? '—'}</td>
+                <td>{fmtDate(p.confirmedAt)}</td>
+                <td>{postPill(p)}</td>
+                <td><MoreMenu items={[
+                  { label: 'Xem chi tiết & xử lý', to: `/marketing/posts/${p.id}` },
+                  ...(p.url ? [{ label: 'Mở bài trên kênh', onClick: () => window.open(p.url!, '_blank', 'noopener,noreferrer') }] : []),
+                  ...(v ? [{ label: 'Xem nội dung đã duyệt', to: `/marketing/review/${v.contentId}` }] : []),
+                ]} /></td>
+              </tr>
+            );
+          })}
         </tbody></table></div>}
-      </Card>
+        <p className="small muted" style={{ margin: '.8rem 0 0' }}>Lịch sử bất biến: tiêu đề và giá giữ theo dữ liệu lúc đăng dù CRM đã đổi. “Mô phỏng” là kết quả sandbox, không phải đăng thật.</p>
+      </section>
     </>
   );
 }

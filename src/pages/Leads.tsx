@@ -5,38 +5,95 @@ import { PageHeader, Card, Btn, Badge, Field, Empty, Modal, KeyVal, copyText, do
 import type { Lead, Followup } from '../domain/types';
 import { READINESS_LABELS, STAGE_LABELS, TEMP_LABELS, SYNC_LABELS, createLead, updateLead, classifyLead, syncLead, exportLeadsForCrm, importCrmMapping, createFollowup, completeFollowup, rescheduleFollowup, overdueFollowups, draftReply, findDuplicateLead, CRM_HAS_API, type LeadInput, type ReplyDraft } from '../domain/leads';
 import { CHANNEL_LABELS } from '../domain/content';
-import { fmtDateTime, formatTy, parsePriceVnd, maskContact, deobfuscate, vnLocalToIso, isoToVnLocal, addDays, audit } from '../domain/util';
+import { Icon, CHANNEL_SHORT } from '../ui/icons';
+import { StatCard, Panel, Pill, ChannelCell, MoreMenu, FilterSelect, SearchBox, type Tone } from '../ui/shared';
+import { fmtDateTime, formatTy, parsePriceVnd, maskContact, deobfuscate, vnLocalToIso, isoToVnLocal, addDays, audit, vnDateKey } from '../domain/util';
 
 const SOURCES: [Lead['source'], string][] = [...(Object.entries(CHANNEL_LABELS) as [Lead['source'], string][]), ['walk_in', 'Khách đến trực tiếp'], ['referral', 'Giới thiệu'], ['other', 'Khác']];
 const srcLabel = (s: string) => SOURCES.find((x) => x[0] === s)?.[1] ?? s;
 const tempTone = (t: string | null) => (t === 'HOT' ? 'FAIL' : t === 'WARM' ? 'PENDING' : 'DRAFT');
 const FU_TYPES: Record<Followup['type'], string> = { CALL: 'Gọi lại', CONSULT: 'Tư vấn', VIEWING: 'Hẹn xem nhà', OTHER: 'Khác' };
 
+const TEMP_PILL: Record<string, [Tone, string, string]> = { HOT: ['red', 'Nóng', 'flame'], WARM: ['amber', 'Ấm', 'thermo'], COLD: ['blue', 'Lạnh', 'snow'] };
+const BUDGETS: [string, string, number, number][] = [['lt', 'Dưới 3,8 tỷ', 0, 3_799_999_999], ['core', '3,8 – 6,5 tỷ', 3_800_000_000, 6_500_000_000], ['up', '6,5 – 12 tỷ', 6_500_000_001, 12_000_000_000], ['top', 'Trên 12 tỷ', 12_000_000_001, Infinity]];
+const famKind = (f: string) => (f === 'facebook' ? 'facebook_page' : f === 'zalo' ? 'zalo_personal' : f);
+
 export function LeadsPage() {
   const { db, now } = useStore();
   const nav = useNavigate();
-  const [q, setQ] = useState(''); const [stage, setStage] = useState(''); const [temp, setTemp] = useState(''); const [prop, setProp] = useState('');
-  const leads = db.leads.filter((l) => (!stage || l.stage === stage) && (!temp || l.temperature === temp) && (!prop || l.propertyId === prop) && (!q || `${l.code} ${l.alias} ${l.note}`.toLowerCase().includes(q.toLowerCase())));
+  const [q, setQ] = useState(''); const [stage, setStage] = useState(''); const [temp, setTemp] = useState(''); const [chan, setChan] = useState(''); const [budget, setBudget] = useState('');
+  const text = q.trim().toLowerCase();
+  const b = BUDGETS.find((x) => x[0] === budget);
+  const leads = [...db.leads].sort((a, z) => a.code.localeCompare(z.code)).filter((l) => (!stage || l.stage === stage) && (!temp || l.temperature === temp) && (!chan || l.source.split('_')[0] === chan)
+    && (!b || (l.budgetVnd !== null && l.budgetVnd >= b[2] && l.budgetVnd <= b[3]))
+    && (!text || `${l.code} ${l.alias} ${l.areaWanted} ${l.note}`.toLowerCase().includes(text)));
   const overdue = overdueFollowups(db, now);
+  const today = vnDateKey(now.toISOString());
+  const nextFu = (leadId: string) => db.followups.filter((f) => f.leadId === leadId && f.status === 'OPEN').sort((a, z) => a.dueAt.localeCompare(z.dueAt))[0];
+  const care = db.followups.filter((f) => f.status === 'OPEN' && vnDateKey(f.dueAt) <= today).sort((a, z) => (db.leads.find((l) => l.id === a.leadId)?.code ?? '').localeCompare(db.leads.find((l) => l.id === z.leadId)?.code ?? ''));
+  const count = (t: string) => db.leads.filter((l) => l.temperature === t).length;
+  const fams = Array.from(new Set(db.leads.map((l) => l.source.split('_')[0])));
+  const short = (alias: string) => alias.replace(/^Khách mẫu\s*/i, '').slice(0, 2).toUpperCase() || '?';
   return (
     <>
-      <PageHeader title="Khách quan tâm (lead)" id="S34" desc="Chỉ lưu liên hệ khi khách đồng ý. Liên hệ được che; không xuất hiện trong log hay tệp xuất." actions={<><Link className="btn" to="/marketing/leads/sync">Đồng bộ CRM</Link><Btn variant="primary" onClick={() => nav('/marketing/leads/new')}>+ Thêm lead</Btn></>} />
+      <PageHeader title="Khách quan tâm" id="S34"
+        actions={<><Link className="btn btn-lg" to="/marketing/leads/sync"><Icon name="refresh" size={20} />Đồng bộ CRM</Link><Btn variant="primary" className="btn-lg" onClick={() => nav('/marketing/leads/new')}><Icon name="plus" size={22} />Ghi nhận khách</Btn></>} />
+      <div className="kpis">
+        <StatCard icon="users" value={db.leads.length} label="Khách quan tâm mẫu" />
+        <StatCard icon="flame" tone="red" value={count('HOT')} label="Nóng" />
+        <StatCard icon="thermo" tone="amber" value={count('WARM')} label="Ấm" />
+        <StatCard icon="snow" tone="blue" value={count('COLD')} label="Lạnh" />
+      </div>
       {overdue.length > 0 && <div className="banner banner-warn">{overdue.length} việc chăm sóc quá hạn. <Link to="/marketing/followups">Xem ngay</Link></div>}
-      <Card>
-        <div className="grid g4" style={{ marginBottom: '.75rem' }}>
-          <Field label="Tìm"><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Mã, bí danh, ghi chú" /></Field>
-          <Field label="Giai đoạn"><select value={stage} onChange={(e) => setStage(e.target.value)}><option value="">Tất cả</option>{Object.entries(STAGE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
-          <Field label="Mức quan tâm"><select value={temp} onChange={(e) => setTemp(e.target.value)}><option value="">Tất cả</option>{Object.entries(TEMP_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
-          <Field label="Nhà"><select value={prop} onChange={(e) => setProp(e.target.value)}><option value="">Tất cả</option>{db.properties.map((p) => <option key={p.id} value={p.id}>{p.code}</option>)}</select></Field>
-        </div>
-        {leads.length === 0 ? <Empty>Chưa có lead.</Empty> : <div className="table-wrap"><table><thead><tr><th>Lead</th><th>Nguồn</th><th>Nhà / bài</th><th>Nhu cầu</th><th>Mức</th><th>Giai đoạn</th><th>CRM</th><th>Chạm gần nhất</th></tr></thead><tbody>
-          {leads.map((l) => { const p = db.properties.find((x) => x.id === l.propertyId); const post = db.posts.find((x) => x.id === l.postId); return (
-            <tr key={l.id}><td><Link to={`/marketing/leads/${l.id}`}><strong>{l.code}</strong></Link> {l.alias}<div className="small muted">{l.contactCipher ? maskContact(deobfuscate(l.contactCipher)) : 'không lưu liên hệ'}</div></td>
-              <td className="small">{srcLabel(l.source)}</td><td className="small">{p?.code ?? '—'}{post && <> · <Link to={`/marketing/posts/${post.id}`}>{post.code}</Link></>}</td>
-              <td className="small">{l.budgetVnd ? formatTy(l.budgetVnd) : '—'}{l.areaWanted && ` · ${l.areaWanted}`}{l.bedroomsWanted ? ` · ${l.bedroomsWanted}PN` : ''}</td>
-              <td>{l.temperature ? <Badge s={tempTone(l.temperature)} label={TEMP_LABELS[l.temperature]} /> : '—'}</td><td><Badge s="QUEUED" label={STAGE_LABELS[l.stage]} /></td><td><Badge s={l.syncStatus} label={SYNC_LABELS[l.syncStatus]} /></td><td className="small">{fmtDateTime(l.lastTouchAt)}</td></tr>); })}
-        </tbody></table></div>}
-      </Card>
+      <div className="leads-layout">
+        <section className="panel">
+          <div className="filters">
+            <FilterSelect label="Kênh" value={chan} onChange={setChan} options={[['', 'Tất cả'], ...fams.map((f) => [f, CHANNEL_SHORT[famKind(f)] ?? f] as [string, string])]} />
+            <FilterSelect label="Trạng thái" value={stage} onChange={setStage} options={[['', 'Tất cả'], ...Object.entries(STAGE_LABELS)]} />
+            <FilterSelect label="Nhu cầu" value={budget} onChange={setBudget} options={[['', 'Tất cả'], ...BUDGETS.map((x) => [x[0], x[1]] as [string, string])]} />
+            <FilterSelect label="Mức độ" value={temp} onChange={setTemp} options={[['', 'Tất cả'], ['HOT', 'Nóng'], ['WARM', 'Ấm'], ['COLD', 'Lạnh']]} />
+            <SearchBox value={q} onChange={setQ} placeholder="Tìm khách, mã khách" />
+          </div>
+          {leads.length === 0 ? <Empty>Không có khách khớp bộ lọc.</Empty> : <div className="table-wrap"><table className="dtable"><thead><tr><th>Mã khách</th><th>Khách hàng</th><th>Nhu cầu</th><th>Nguồn tin</th><th>Mức độ</th><th>Việc tiếp theo</th><th aria-label="Thao tác" /></tr></thead><tbody>
+            {leads.map((l) => {
+              const post = db.posts.find((x) => x.id === l.postId);
+              const fu = nextFu(l.id);
+              const tp = l.temperature ? TEMP_PILL[l.temperature] : null;
+              return (
+                <tr key={l.id}>
+                  <td><Link className="code-link" to={`/marketing/leads/${l.id}`}>{l.code}</Link></td>
+                  <td><div className="lead-cell"><span className="avatar-q" aria-hidden="true" style={{ width: 44, height: 44, fontSize: '1rem' }}>{short(l.alias)}</span><div><strong>{l.alias}</strong><span>{[l.areaWanted, l.budgetVnd ? formatTy(l.budgetVnd) : null, l.bedroomsWanted ? `${l.bedroomsWanted} PN` : null].filter(Boolean).join(' · ') || 'Chưa rõ nhu cầu'}</span></div></div></td>
+                  <td>Mua</td>
+                  <td><div className="src-cell">{post ? <Link className="code-link" to={`/marketing/posts/${post.id}`}>{post.code}</Link> : <span className="muted">—</span>}<ChannelCell kind={l.source} /></div></td>
+                  <td>{tp ? <Pill tone={tp[0]} icon={tp[2]}>{tp[1]}</Pill> : '—'}</td>
+                  <td>{fu ? <span className="next-cell"><Icon name="calendar" size={19} className="ic" /><span>{fu.note || FU_TYPES[fu.type]}<div className="small muted">{vnDateKey(fu.dueAt) === today ? `Hôm nay ${isoToVnLocal(fu.dueAt).slice(11)}` : fmtDateTime(fu.dueAt)}</div></span></span> : <span className="muted">—</span>}</td>
+                  <td><MoreMenu items={[{ label: 'Xem & phân loại', to: `/marketing/leads/${l.id}` }, { label: 'Soạn trả lời', to: `/marketing/leads/${l.id}/reply` }, { label: 'Việc chăm sóc', to: '/marketing/followups' }]} /></td>
+                </tr>
+              );
+            })}
+          </tbody></table></div>}
+          <p className="small muted" style={{ margin: '.8rem 0 0' }}>Khách mẫu dùng bí danh, không lưu số điện thoại. Chỉ lưu liên hệ khi khách đồng ý; liên hệ luôn được che và không xuất hiện trong nhật ký hay tệp xuất.</p>
+        </section>
+        <Panel title="Cần chăm sóc hôm nay">
+          {care.length === 0 ? <Empty>Hôm nay không có việc chăm sóc.</Empty> : (
+            <div className="stack">
+              {care.map((f) => {
+                const l = db.leads.find((x) => x.id === f.leadId);
+                if (!l) return null;
+                const late = new Date(f.dueAt) < now;
+                return (
+                  <Link key={f.id} className="care-item" to={`/marketing/leads/${l.id}`}>
+                    <span className="av"><Icon name={f.type === 'VIEWING' ? 'house' : f.type === 'CALL' ? 'clock' : 'user'} size={24} /></span>
+                    <span><strong>{l.alias}</strong><span>{f.note || FU_TYPES[f.type]} · {isoToVnLocal(f.dueAt).slice(11)}{late && vnDateKey(f.dueAt) < today ? ' (quá hạn)' : ''}</span></span>
+                    <Icon name="chevronRight" size={20} className="ic-go" />
+                  </Link>
+                );
+              })}
+            </div>
+          )}
+          <Link to="/marketing/followups" className="btn" style={{ width: '100%', marginTop: '.9rem', justifyContent: 'center' }}>Xem tất cả việc chăm sóc</Link>
+        </Panel>
+      </div>
     </>
   );
 }

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { BrowserRouter, Routes, Route, NavLink, Navigate, useLocation, Link } from 'react-router-dom';
 import { StoreProvider, useStore } from './store';
 import { fmtDateTime } from './domain/util';
+import { Icon, type IconName } from './ui/icons';
 import Dashboard from './pages/Dashboard';
 import { LoginPage, HelpPage } from './pages/Misc';
 import { PropertiesPage, PropertyDetailPage, VerificationPage, PriorityPage, StopPage } from './pages/Properties';
@@ -16,42 +17,125 @@ import { LeadsPage, LeadDetailPage, LeadSyncPage, LeadReplyPage, FollowupsPage }
 import { AnalyticsPage, CostsPage, StrategyPage } from './pages/Analytics';
 import { SettingsPage, AuditPage } from './pages/Admin';
 
-const NAV: { title: string; items: [string, string][] }[] = [
-  { title: 'Tổng quan', items: [['/marketing', 'Tổng quan'], ['/marketing/tasks/property-changes', 'Thay đổi giá & hết hạn']] },
-  { title: 'Nguồn nhà', items: [['/marketing/properties', 'Kho nhà'], ['/marketing/import', 'Nhập nguồn'], ['/marketing/duplicates', 'Xử lý trùng'], ['/marketing/properties/priority', 'Ưu tiên nguồn']] },
-  { title: 'Nội dung', items: [['/marketing/composer', 'Trình soạn tin'], ['/marketing/scripts', 'Kịch bản video'], ['/marketing/owner-campaign', 'Tìm nguồn chính chủ']] },
-  { title: 'Ảnh & video', items: [['/marketing/media/images', 'Thư viện ảnh'], ['/marketing/media/videos', 'Kho video'], ['/marketing/media/privacy', 'Quyền riêng tư media']] },
-  { title: 'Kênh & lịch', items: [['/marketing/channels', 'Kênh đăng'], ['/marketing/groups', 'Nhóm Facebook'], ['/marketing/calendar', 'Lịch đăng'], ['/marketing/batch', 'Đăng nhiều tin'], ['/marketing/jobs', 'Hàng đợi & lỗi'], ['/marketing/posts', 'Tin đã đăng']] },
-  { title: 'Khách & CRM', items: [['/marketing/leads', 'Khách quan tâm'], ['/marketing/followups', 'Việc chăm sóc'], ['/marketing/leads/sync', 'Đồng bộ CRM']] },
-  { title: 'Báo cáo', items: [['/marketing/analytics', 'Hiệu quả bài & kênh'], ['/marketing/costs', 'Chi phí'], ['/marketing/strategy', 'Trợ lý chiến lược']] },
-  { title: 'Hệ thống', items: [['/marketing/settings', 'Cài đặt thương hiệu'], ['/marketing/admin/audit', 'Nhật ký & sao lưu'], ['/marketing/help', 'Hướng dẫn & trạng thái']] },
+interface NavItem { to: string; label: string; icon: IconName; match: RegExp }
+const M = (s: string) => new RegExp(`^/marketing/(${s})(/|$)`);
+const NAV: { title?: string; items: NavItem[] }[] = [
+  { items: [{ to: '/marketing', label: 'Tổng quan', icon: 'home', match: /^\/marketing\/?$/ }] },
+  { title: 'Nguồn nhà', items: [
+    { to: '/marketing/properties', label: 'Kho nhà', icon: 'layers', match: M('properties') },
+    { to: '/marketing/import', label: 'Nhập nguồn', icon: 'plusSquare', match: M('import|duplicates') },
+  ] },
+  { title: 'Studio', items: [
+    { to: '/marketing/composer', label: 'Soạn tin AI', icon: 'sparkles', match: M('composer|contents|review|owner-campaign') },
+    { to: '/marketing/scripts', label: 'Kịch bản', icon: 'script', match: M('scripts') },
+    { to: '/marketing/media/images', label: 'Thư viện ảnh', icon: 'image', match: M('media/images|media/privacy') },
+    { to: '/marketing/media/videos', label: 'Kho video', icon: 'video', match: M('media/videos') },
+  ] },
+  { title: 'Đăng tin', items: [
+    { to: '/marketing/channels', label: 'Kênh & nhóm', icon: 'megaphone', match: M('channels|groups') },
+    { to: '/marketing/calendar', label: 'Lịch đăng', icon: 'calendar', match: M('calendar|batch') },
+    { to: '/marketing/jobs', label: 'Hàng đợi', icon: 'queue', match: M('jobs') },
+    { to: '/marketing/posts', label: 'Lịch sử', icon: 'clock', match: M('posts|tasks') },
+  ] },
+  { title: 'Khách mua', items: [
+    { to: '/marketing/leads', label: 'Khách quan tâm', icon: 'users', match: M('leads') },
+    { to: '/marketing/followups', label: 'Việc chăm sóc', icon: 'checkSquare', match: M('followups') },
+  ] },
+  { title: 'Báo cáo', items: [
+    { to: '/marketing/analytics', label: 'Hiệu quả', icon: 'bars', match: M('analytics|strategy') },
+    { to: '/marketing/costs', label: 'Chi phí', icon: 'database', match: M('costs') },
+  ] },
+  { items: [{ to: '/marketing/settings', label: 'Cài đặt', icon: 'settings', match: M('settings|admin|help') }] },
 ];
 
+/** Breadcrumb theo thiết kế: ⌂ / Nhóm / Trang. */
+const CRUMBS: [RegExp, string[]][] = [
+  [/^\/marketing\/?$/, ['Đăng tin', 'Tổng quan đăng tin']],
+  [M('properties/priority'), ['Nguồn nhà', 'Ưu tiên nguồn']],
+  [/^\/marketing\/properties\/[^/]+\/verification/, ['Nguồn nhà', 'Kho nhà', 'Xác minh']],
+  [/^\/marketing\/properties\/[^/]+\/stop/, ['Nguồn nhà', 'Kho nhà', 'Dừng quảng bá']],
+  [/^\/marketing\/properties\/[^/]+/, ['Nguồn nhà', 'Kho nhà', 'Chi tiết nhà']],
+  [M('properties'), ['Nguồn nhà', 'Kho nhà marketing']],
+  [/^\/marketing\/import\/[^/]+\/review/, ['Nguồn nhà', 'Nhập nguồn', 'Rà soát dữ liệu']],
+  [M('import'), ['Nguồn nhà', 'Nhập nguồn']],
+  [M('duplicates'), ['Nguồn nhà', 'Xử lý trùng']],
+  [M('composer'), ['Studio', 'Soạn tin AI']],
+  [/^\/marketing\/contents\/[^/]+\/variants/, ['Studio', 'Soạn tin AI', 'Biến thể']],
+  [/^\/marketing\/contents\/[^/]+\/preview/, ['Studio', 'Soạn tin AI', 'Xem trước']],
+  [M('scripts'), ['Studio', 'Kịch bản video']],
+  [M('owner-campaign'), ['Studio', 'Tìm nguồn chính chủ']],
+  [M('review'), ['Đăng tin', 'Kiểm duyệt & phê duyệt']],
+  [/^\/marketing\/media\/images\/[^/]+\/edit/, ['Studio', 'Thư viện ảnh', 'Chỉnh ảnh']],
+  [M('media/images'), ['Đăng tin', 'Thư viện ảnh theo nhà']],
+  [/^\/marketing\/media\/videos\/[^/]+\/edit/, ['Studio', 'Kho video', 'Dựng video']],
+  [M('media/videos'), ['Studio', 'Kho video']],
+  [M('media/privacy'), ['Studio', 'Quyền riêng tư media']],
+  [/^\/marketing\/channels\/[^/]+/, ['Đăng tin', 'Kênh & nhóm', 'Chi tiết kênh']],
+  [M('channels'), ['Đăng tin', 'Kênh & nhóm', 'Danh sách kênh']],
+  [M('groups'), ['Đăng tin', 'Kênh & nhóm', 'Nhóm Facebook']],
+  [M('calendar/new'), ['Đăng tin', 'Lịch đăng', 'Tạo lịch đăng']],
+  [M('calendar'), ['Đăng tin', 'Lịch đăng đa kênh']],
+  [M('batch'), ['Đăng tin', 'Lịch đăng', 'Đăng nhiều tin']],
+  [/^\/marketing\/jobs\/[^/]+\/manual/, ['Đăng tin', 'Hàng đợi', 'Gói đăng thủ công']],
+  [M('jobs'), ['Đăng tin', 'Hàng đợi đăng tin']],
+  [/^\/marketing\/posts\/[^/]+/, ['Đăng tin', 'Lịch sử đăng tin', 'Chi tiết tin']],
+  [M('posts'), ['Đăng tin', 'Lịch sử đăng tin']],
+  [M('tasks'), ['Đăng tin', 'Thay đổi giá & hết hạn']],
+  [M('leads/sync'), ['Khách mua', 'Đồng bộ CRM']],
+  [/^\/marketing\/leads\/[^/]+\/reply/, ['Khách mua', 'Khách quan tâm', 'Gợi ý trả lời']],
+  [/^\/marketing\/leads\/new/, ['Khách mua', 'Khách quan tâm', 'Ghi nhận khách']],
+  [/^\/marketing\/leads\/[^/]+/, ['Khách mua', 'Khách quan tâm', 'Chi tiết khách']],
+  [M('leads'), ['Khách mua', 'Khách quan tâm & phân loại']],
+  [M('followups'), ['Khách mua', 'Việc chăm sóc']],
+  [M('analytics'), ['Báo cáo', 'Hiệu quả bài và kênh']],
+  [M('costs'), ['Báo cáo', 'Chi phí']],
+  [M('strategy'), ['Báo cáo', 'Trợ lý chiến lược']],
+  [M('settings'), ['Cài đặt', 'Cấu hình thương hiệu']],
+  [M('admin'), ['Cài đặt', 'Nhật ký & sao lưu']],
+  [M('help'), ['Cài đặt', 'Hướng dẫn & trạng thái']],
+];
+
+function Roof() {
+  return (
+    <svg className="brand-roof" viewBox="0 0 76 34" fill="none" stroke="#fff" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M4 31 38 4l34 27" /><path d="M53 15.5V7h7v14" />
+    </svg>
+  );
+}
+
 function Layout({ children }: { children: React.ReactNode }) {
-  const { db, toasts, dismiss, run, lastTick } = useStore();
+  const { db, toasts, dismiss, run, lastTick, workerTick } = useStore();
   const [open, setOpen] = useState(false);
-  const [notif, setNotif] = useState(false);
+  const [menu, setMenu] = useState(false);
   const loc = useLocation();
-  useEffect(() => { setOpen(false); setNotif(false); window.scrollTo(0, 0); }, [loc.pathname]);
+  useEffect(() => { setOpen(false); setMenu(false); window.scrollTo(0, 0); }, [loc.pathname]);
+  useEffect(() => {
+    if (!menu) return;
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') setMenu(false); };
+    document.addEventListener('keydown', k);
+    return () => document.removeEventListener('keydown', k);
+  }, [menu]);
   const unread = db.notifications.filter((n) => !n.read).length;
-  const openTasks = db.tasks.filter((t) => t.status === 'OPEN').length;
+  const crumbs = CRUMBS.find(([re]) => re.test(loc.pathname))?.[1] ?? ['Trang'];
+  const userName = db.user.name.replace(/\s*\(demo\)\s*$/i, '');
   return (
     <div className="app">
       <a href="#main" className="skip-link">Bỏ qua tới nội dung</a>
       {open && <div className="scrim" onClick={() => setOpen(false)} />}
       <aside className={`sidebar${open ? ' open' : ''}`} aria-label="Điều hướng">
-        <div className="brand">
-          <div className="brand-name">QUÍ NHÀ THẬT</div>
-          <div className="brand-sub">SMART MARKETING 1.0</div>
-          <div className="brand-slogan">{db.brand.slogan}</div>
-        </div>
+        <Link to="/marketing" className="brand" title={db.brand.slogan}>
+          <Roof />
+          <span className="brand-name">QUÍ NHÀ THẬT</span>
+          <span className="brand-sub">SMART MARKETING 1.0</span>
+        </Link>
         <nav className="nav">
-          {NAV.map((g) => (
-            <div className="nav-group" key={g.title}>
-              <div className="nav-title">{g.title}</div>
-              {g.items.map(([to, label]) => (
-                <NavLink key={to} to={to} end={to === '/marketing' || to === '/marketing/properties' || to === '/marketing/leads'}>
-                  {label}{to.includes('property-changes') && openTasks > 0 && <> <span className="dot">{openTasks}</span></>}
+          {NAV.map((g, gi) => (
+            <div key={gi}>
+              {gi > 0 && <div className="nav-sep" />}
+              {g.title && <div className="nav-title">{g.title}:</div>}
+              {g.items.map((it) => (
+                <NavLink key={it.to} to={it.to} className={() => (it.match.test(loc.pathname) ? 'active' : '')} aria-current={it.match.test(loc.pathname) ? 'page' : undefined}>
+                  <Icon name={it.icon} size={22} />{it.label}
                 </NavLink>
               ))}
             </div>
@@ -60,28 +144,54 @@ function Layout({ children }: { children: React.ReactNode }) {
       </aside>
       <div className="main">
         <header className="topbar">
-          <button className="icon-btn menu-btn" aria-label="Mở menu" onClick={() => setOpen(true)}>☰</button>
-          <span className="demo-pill" title="Dữ liệu giả lập, lưu trong trình duyệt này. Không có kết nối live.">DEMO</span>
-          <span className="muted small hide-sm">Dữ liệu giả lập · lưu trên trình duyệt · kết nối live: tắt</span>
-          <span className="grow" />
-          <span className="muted small hide-sm" title="Worker mô phỏng chạy mỗi 30 giây khi tab đang mở">Worker: {lastTick ? fmtDateTime(lastTick) : '—'}</span>
-          <div style={{ position: 'relative' }}>
-            <button className="icon-btn" aria-label={`Thông báo (${unread} chưa đọc)`} onClick={() => { setNotif((v) => !v); }}>🔔{unread > 0 && <span className="dot">{unread}</span>}</button>
-          </div>
-          <span className="small hide-sm"><strong>{db.user.name}</strong></span>
-        </header>
-        {notif && (
-          <div className="notif-list" role="dialog" aria-label="Thông báo trong ứng dụng">
-            <div className="row between" style={{ padding: '.5rem .8rem' }}>
-              <strong>Thông báo</strong>
-              <button className="btn btn-sm" onClick={() => run((d) => d.notifications.forEach((n) => (n.read = true)))}>Đánh dấu đã đọc</button>
-            </div>
-            {db.notifications.length === 0 && <p className="muted" style={{ padding: '.8rem' }}>Chưa có thông báo.</p>}
-            {db.notifications.slice(0, 30).map((n) => (
-              <Link key={n.id} to={n.link} className={n.read ? '' : 'unread'} onClick={() => run((d) => { const x = d.notifications.find((y) => y.id === n.id); if (x) x.read = true; })}>
-                <div>{n.text}</div><div className="muted small">{fmtDateTime(n.at)}</div>
-              </Link>
+          <button className="icon-btn menu-btn" aria-label="Mở menu" onClick={() => setOpen(true)}><Icon name="menu" size={22} /></button>
+          <nav className="crumbs" aria-label="Vị trí">
+            <Link to="/marketing" aria-label="Tổng quan"><Icon name="home" size={22} /></Link>
+            {crumbs.map((c, i) => (
+              <React.Fragment key={i}>
+                <span className="sep">/</span>
+                {i === crumbs.length - 1 ? <strong aria-current="page">{c}</strong> : <span className="mid hide-sm">{c}</span>}
+              </React.Fragment>
             ))}
+          </nav>
+          <span className="grow" />
+          <span className="trial hide-sm" title="Bản thử nghiệm: dữ liệu giả lập, lưu trong trình duyệt này. Kết nối API live đang tắt.">BẢN THỬ NGHIỆM</span>
+          <span className="vsep hide-sm" />
+          <button className="userbtn" aria-haspopup="dialog" aria-expanded={menu} onClick={() => setMenu((v) => !v)}>
+            <span className="avatar-q">Q{unread > 0 && <span className="dot" aria-label={`${unread} thông báo chưa đọc`}>{unread}</span>}</span>
+            <span className="hide-sm">{userName}</span>
+            <Icon name="chevronDown" size={18} />
+          </button>
+        </header>
+        {menu && <div className="scrim" style={{ background: 'transparent', zIndex: 55 }} onClick={() => setMenu(false)} />}
+        {menu && (
+          <div className="user-menu" role="dialog" aria-label="Tài khoản và thông báo">
+            <div className="um-head">
+              <strong>{userName}</strong> <span className="badge badge-amber">Chủ sở hữu</span>
+              <div className="muted small">{db.brand.slogan}</div>
+            </div>
+            <div className="um-sec small">
+              <div>Chế độ: <strong>Bản thử nghiệm</strong> · dữ liệu giả lập trong trình duyệt</div>
+              <div>Kết nối API live: <strong>tắt</strong> · Worker: {lastTick ? fmtDateTime(lastTick) : '—'}</div>
+              <button className="btn btn-sm" style={{ marginTop: '.4rem' }} onClick={() => { workerTick(); setMenu(false); }}>Chạy worker ngay</button>
+            </div>
+            <div className="um-sec row between">
+              <strong className="small">Thông báo ({unread} chưa đọc)</strong>
+              {unread > 0 && <button className="btn btn-sm btn-ghost" onClick={() => run((d) => d.notifications.forEach((n) => (n.read = true)))}>Đánh dấu đã đọc</button>}
+            </div>
+            <div className="notif-items">
+              {db.notifications.length === 0 && <p className="muted small" style={{ padding: '.4rem 1rem' }}>Chưa có thông báo.</p>}
+              {db.notifications.slice(0, 20).map((n) => (
+                <Link key={n.id} to={n.link} className={n.read ? '' : 'unread'} onClick={() => run((d) => { const x = d.notifications.find((y) => y.id === n.id); if (x) x.read = true; })}>
+                  <div>{n.text}</div><div className="muted small">{fmtDateTime(n.at)}</div>
+                </Link>
+              ))}
+            </div>
+            <div className="um-links" style={{ borderTop: '1px solid var(--line-2)', padding: '.3rem 0' }}>
+              <Link to="/marketing/help"><Icon name="info" size={18} />Hướng dẫn & trạng thái</Link>
+              <Link to="/marketing/admin/audit"><Icon name="clipboard" size={18} />Nhật ký & sao lưu</Link>
+              <Link to="/login"><Icon name="logout" size={18} />Chọn chế độ (Demo / Live)</Link>
+            </div>
           </div>
         )}
         <main id="main" className="content" tabIndex={-1}>{children}</main>
@@ -94,7 +204,7 @@ function Layout({ children }: { children: React.ReactNode }) {
 }
 
 function NotFound() {
-  return <div className="card"><h1>Không tìm thấy trang</h1><p><Link to="/marketing">Về tổng quan</Link></p></div>;
+  return <div className="card"><h2>Không tìm thấy trang</h2><p><Link to="/marketing">Về tổng quan</Link></p></div>;
 }
 
 export default function App() {

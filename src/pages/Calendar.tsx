@@ -1,10 +1,12 @@
-import { useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useStore } from '../store';
 import { PageHeader, Card, Btn, Badge, Field, Empty, Modal, Tabs } from '../ui/kit';
 import type { PublishJob } from '../domain/types';
 import { checkScheduleGates, createSchedule, rescheduleJob, previewBatch, confirmBatch, repostCandidates, createRepostDraft, type BatchPreview } from '../domain/schedule';
 import { CHANNEL_LABELS, latestVersion } from '../domain/content';
+import { Icon, ChannelLogo, CHANNEL_SHORT } from '../ui/icons';
+import { Panel, PropPhoto, FilterSelect } from '../ui/shared';
 import { vnLocalToIso, isoToVnLocal, vnDateKey, fmtDateTime, addDays, addMinutes, VN_OFFSET_MS, formatTy } from '../domain/util';
 
 const DOW = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
@@ -13,16 +15,22 @@ function approvedVersions(db: ReturnType<typeof useStore>['db']) {
   return db.versions.filter((v) => v.status === 'APPROVED' && db.approvals.some((a) => a.contentVersionId === v.id && a.status === 'ACTIVE'));
 }
 
+const JOB_STATE_VI: Record<string, string> = { QUEUED: 'Chờ đến giờ', PLANNED: 'Đã lên kế hoạch', READY: 'Sẵn sàng', HOLD: 'Đang giữ', MANUAL_PENDING: 'Chờ đăng thủ công', RUNNING: 'Đang gửi', SUCCEEDED: 'Đã đăng', FAILED: 'Lỗi', UNKNOWN: 'Không rõ', CANCELLED: 'Đã hủy', MANUAL_CONFIRMED: 'Đã đăng (thủ công)', MOCK_SUCCEEDED: 'Đã chạy mô phỏng' };
+const H0 = 7, H1 = 21, ROW = 41;
+const fmtDM = (day: string) => `${day.slice(8)}/${day.slice(5, 7)}`;
+
 export function CalendarPage() {
   const { db, now, run } = useStore();
   const nav = useNavigate();
-  const [view, setView] = useState('month');
+  const [view, setView] = useState('week');
   const [anchor, setAnchor] = useState(() => vnDateKey(now.toISOString()));
   const [drop, setDrop] = useState<string | null>(null);
   const [move, setMove] = useState<{ job: PublishJob; day: string } | null>(null);
   const [moveTime, setMoveTime] = useState('19:00');
-  const [targetFilter, setTargetFilter] = useState('');
-  const jobs = db.jobs.filter((j) => j.state !== 'CANCELLED' || view !== 'month').filter((j) => !targetFilter || j.targetId === targetFilter);
+  const [hidden, setHidden] = useState<string[]>([]);
+  const famOfTarget = (id: string) => (db.targets.find((t) => t.id === id)?.platform ?? 'other').split('_')[0];
+  const allJobs = db.jobs.filter((j) => j.state !== 'CANCELLED');
+  const jobs = allJobs.filter((j) => !hidden.includes(famOfTarget(j.targetId)));
   const byDay = useMemo(() => { const m = new Map<string, PublishJob[]>(); for (const j of jobs) { const k = vnDateKey(j.scheduledAt); m.set(k, [...(m.get(k) ?? []), j].sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt))); } return m; }, [jobs]);
   const [y, mo, d] = anchor.split('-').map(Number);
   const days: string[] = [];
@@ -37,51 +45,108 @@ export function CalendarPage() {
   const shift = (n: number) => { const dt = new Date(Date.UTC(y, mo - 1, d)); if (view === 'month') dt.setUTCMonth(dt.getUTCMonth() + n); else dt.setUTCDate(dt.getUTCDate() + n * (view === 'week' ? 7 : 1)); setAnchor(dt.toISOString().slice(0, 10)); };
   const today = vnDateKey(now.toISOString());
   const reposts = repostCandidates(db, now);
-  const Ev = ({ j }: { j: PublishJob }) => {
-    const t = db.targets.find((x) => x.id === j.targetId); const p = db.properties.find((x) => x.id === j.propertyId);
-    const hm = isoToVnLocal(j.scheduledAt).slice(11);
-    const movable = ['QUEUED', 'HOLD', 'PLANNED', 'READY'].includes(j.state);
-    return <a href="#" className={`ev st-${j.state}`} draggable={movable} onDragStart={(e) => e.dataTransfer.setData('text/plain', j.id)} title={`${j.code} · ${t?.displayName} · ${j.state}${j.holdReason ? ' · ' + j.holdReason : ''}`}
-      onClick={(e) => { e.preventDefault(); nav(j.state === 'MANUAL_PENDING' ? `/marketing/jobs/${j.id}/manual` : `/marketing/jobs?focus=${j.id}`); }}>{hm} {p?.code ?? ''} · {t?.displayName}</a>;
+  const rangeLabel = view === 'month' ? `Tháng ${mo}/${y}` : view === 'week' ? `${days[0].slice(8)} – ${days[6].split('-').reverse().join('/')}` : anchor.split('-').reverse().join('/');
+  const visibleDays = new Set(view === 'month' ? days.filter((x) => Number(x.slice(5, 7)) === mo) : days);
+  const fams = Array.from(new Set(db.targets.filter((t) => t.active).map((t) => t.platform.split('_')[0])));
+  const countFam = (f: string) => allJobs.filter((j) => famOfTarget(j.targetId) === f && visibleDays.has(vnDateKey(j.scheduledAt))).length;
+  const scheduledVersionIds = new Set(db.jobs.filter((j) => j.state !== 'CANCELLED').map((j) => j.contentVersionId));
+  const waiting = approvedVersions(db).filter((v) => !scheduledVersionIds.has(v.id)).length;
+  const open = (j: PublishJob) => nav(j.state === 'MANUAL_PENDING' ? `/marketing/jobs/${j.id}/manual` : `/marketing/jobs?focus=${j.id}`);
+  const startDrop = (day: string, e: React.DragEvent, time?: string) => {
+    e.preventDefault(); setDrop(null);
+    const j = db.jobs.find((x) => x.id === e.dataTransfer.getData('text/plain'));
+    if (j) { setMove({ job: j, day }); setMoveTime(time ?? isoToVnLocal(j.scheduledAt).slice(11)); }
   };
+  const label = (j: PublishJob) => { const t = db.targets.find((x) => x.id === j.targetId); return `${j.code} · ${t?.displayName} · ${JOB_STATE_VI[j.state] ?? j.state}${j.holdReason ? ' · ' + j.holdReason : ''}`; };
+  const MonthEv = ({ j }: { j: PublishJob }) => {
+    const t = db.targets.find((x) => x.id === j.targetId); const p = db.properties.find((x) => x.id === j.propertyId);
+    const movable = ['QUEUED', 'HOLD', 'PLANNED', 'READY'].includes(j.state);
+    return <a href="#" className={`ev st-${j.state}`} draggable={movable} onDragStart={(e) => e.dataTransfer.setData('text/plain', j.id)} title={label(j)}
+      onClick={(e) => { e.preventDefault(); open(j); }}>{isoToVnLocal(j.scheduledAt).slice(11)} {p?.code ?? ''} · {CHANNEL_SHORT[t?.platform ?? ''] ?? t?.displayName}</a>;
+  };
+  const grid = (cols: string[]) => (
+    <div className="wk-scroll">
+      <div className="wk" style={{ gridTemplateColumns: `72px repeat(${cols.length}, minmax(92px, 1fr))`, minWidth: cols.length > 1 ? 760 : 0 }}>
+        <div className="wk-h wk-corner" />
+        {cols.map((day, i) => <div key={day} className={`wk-h${day === today ? ' today' : ''}`}>{DOW[(new Date(day + 'T00:00:00Z').getUTCDay() + 6) % 7] ?? DOW[i]}<span>{fmtDM(day)}</span></div>)}
+        <div className="wk-times">{Array.from({ length: H1 - H0 + 1 }, (_, i) => <div key={i} className="wk-time">{String(H0 + i).padStart(2, '0')}:00</div>)}</div>
+        {cols.map((day) => (
+          <div key={day} className={`wk-col${day === today ? ' today' : ''}${drop === day ? ' drop' : ''}`} style={{ height: (H1 - H0 + 1) * ROW }}
+            onDragOver={(e) => { e.preventDefault(); setDrop(day); }} onDragLeave={() => setDrop(null)}
+            onDrop={(e) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); const mins = Math.max(0, Math.round(((e.clientY - r.top) / ROW) * 2) * 30); const h = Math.min(23, H0 + Math.floor(mins / 60)); startDrop(day, e, `${String(h).padStart(2, '0')}:${mins % 60 === 0 ? '00' : '30'}`); }}>
+            {(byDay.get(day) ?? []).map((j) => {
+              const hm = isoToVnLocal(j.scheduledAt).slice(11);
+              const mins = Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3)) - H0 * 60;
+              const top = Math.min(Math.max(0, (mins / 60) * ROW), (H1 - H0 + 1) * ROW - 80);
+              const t = db.targets.find((x) => x.id === j.targetId); const p = db.properties.find((x) => x.id === j.propertyId);
+              const fam = (t?.platform ?? '').split('_')[0];
+              const movable = ['QUEUED', 'HOLD', 'PLANNED', 'READY'].includes(j.state);
+              return (
+                <a key={j.id} href="#" className={`wk-ev ch-${fam}`} style={{ top: top + 2, height: 80 }} data-state={j.state} draggable={movable} onDragStart={(e) => e.dataTransfer.setData('text/plain', j.id)} title={label(j)} onClick={(e) => { e.preventDefault(); open(j); }}>
+                  <span className="ev-top"><ChannelLogo kind={t?.platform ?? ''} size={18} />{hm}{p?.tags.includes('demo') && <span className="ev-mau">Mẫu</span>}</span>
+                  <span className="ev-code">{p?.code ?? '—'}</span>
+                  <PropPhoto db={db} propertyId={j.propertyId} />
+                </a>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
   return (
     <>
-      <PageHeader title="Lịch đăng đa kênh" id="S24" desc="Giờ hiển thị theo Asia/Ho_Chi_Minh, lưu UTC. Kéo thả để đổi lịch – luôn mở xác nhận và kiểm xung đột."
-        actions={<><Link className="btn" to="/marketing/batch">Đăng nhiều tin</Link><Link className="btn btn-primary" to="/marketing/calendar/new">+ Tạo lịch</Link></>} />
-      <Card>
-        <div className="row gap wrap between" style={{ marginBottom: '.6rem' }}>
-          <div className="row gap"><Btn small onClick={() => shift(-1)} aria-label="Trước">‹</Btn><strong>{view === 'month' ? `Tháng ${mo}/${y}` : view === 'week' ? `Tuần ${days[0].split('-').reverse().join('/')} – ${days[6].split('-').reverse().join('/')}` : anchor.split('-').reverse().join('/')}</strong><Btn small onClick={() => shift(1)} aria-label="Sau">›</Btn><Btn small variant="ghost" onClick={() => setAnchor(today)}>Hôm nay</Btn></div>
-          <div className="row gap wrap">
-            <select value={targetFilter} onChange={(e) => setTargetFilter(e.target.value)} style={{ width: 'auto' }} aria-label="Lọc đích"><option value="">Tất cả đích</option>{db.targets.map((t) => <option key={t.id} value={t.id}>{t.displayName}</option>)}</select>
-            <Tabs value={view} onChange={setView} tabs={[{ key: 'month', label: 'Tháng' }, { key: 'week', label: 'Tuần' }, { key: 'day', label: 'Ngày' }]} />
-          </div>
+      <PageHeader title="Lịch đăng đa kênh" id="S24"
+        actions={<><Link className="btn btn-lg" to="/marketing/batch"><Icon name="layers" size={20} />Đăng nhiều tin</Link><Link className="btn btn-primary btn-lg" to="/marketing/calendar/new"><Icon name="plus" size={22} />Lên lịch</Link></>} />
+      <div className="toolbar">
+        <Btn onClick={() => setAnchor(today)}>Hôm nay</Btn>
+        <Btn onClick={() => shift(-1)} aria-label="Kỳ trước"><Icon name="chevronLeft" size={20} /></Btn>
+        <span className="range-lbl"><Icon name="calendar" size={20} />{rangeLabel}</span>
+        <Btn onClick={() => shift(1)} aria-label="Kỳ sau"><Icon name="chevronRight" size={20} /></Btn>
+        <span className="grow" />
+        <div className="seg" role="group" aria-label="Chế độ xem">
+          {[['day', 'Ngày'], ['week', 'Tuần'], ['month', 'Tháng']].map(([k, l]) => <button key={k} type="button" className={view === k ? 'active' : ''} aria-pressed={view === k} onClick={() => setView(k)}>{l}</button>)}
         </div>
-        {view !== 'day' ? (
-          <div className="cal">
-            {DOW.map((x) => <div key={x} className="cal-h">{x}</div>)}
-            {days.map((day) => (
-              <div key={day} className={`cal-cell${view === 'month' && Number(day.slice(5, 7)) !== mo ? ' other' : ''}${day === today ? ' today' : ''}${drop === day ? ' drop' : ''}`} style={view === 'week' ? { minHeight: 220 } : undefined}
-                onDragOver={(e) => { e.preventDefault(); setDrop(day); }} onDragLeave={() => setDrop(null)}
-                onDrop={(e) => { e.preventDefault(); setDrop(null); const j = db.jobs.find((x) => x.id === e.dataTransfer.getData('text/plain')); if (j) { setMove({ job: j, day }); setMoveTime(isoToVnLocal(j.scheduledAt).slice(11)); } }}>
-                <div className="cal-day">{Number(day.slice(8))}</div>
-                {(byDay.get(day) ?? []).slice(0, view === 'week' ? 12 : 4).map((j) => <Ev key={j.id} j={j} />)}
-                {(byDay.get(day)?.length ?? 0) > (view === 'week' ? 12 : 4) && <span className="small muted">+{byDay.get(day)!.length - 4}</span>}
-              </div>
+        <FilterSelect icon="globe" value="vn" onChange={() => undefined} options={[['vn', 'Giờ Việt Nam']]} className="fsel-auto" />
+      </div>
+      <div className="leads-layout">
+        <section className="panel">
+          {view === 'month' ? (
+            <div className="cal">
+              {DOW.map((x) => <div key={x} className="cal-h">{x}</div>)}
+              {days.map((day) => (
+                <div key={day} className={`cal-cell${Number(day.slice(5, 7)) !== mo ? ' other' : ''}${day === today ? ' today' : ''}${drop === day ? ' drop' : ''}`}
+                  onDragOver={(e) => { e.preventDefault(); setDrop(day); }} onDragLeave={() => setDrop(null)} onDrop={(e) => startDrop(day, e)}>
+                  <div className="cal-day">{Number(day.slice(8))}</div>
+                  {(byDay.get(day) ?? []).slice(0, 4).map((j) => <MonthEv key={j.id} j={j} />)}
+                  {(byDay.get(day)?.length ?? 0) > 4 && <span className="small muted">+{byDay.get(day)!.length - 4}</span>}
+                </div>
+              ))}
+            </div>
+          ) : grid(days)}
+          <p className="muted small" style={{ margin: '.6rem 0 0' }}>Giờ theo Asia/Ho_Chi_Minh, lưu UTC. Kéo thả để đổi lịch – luôn hỏi xác nhận và kiểm lại phê duyệt, giới hạn tin/ngày, giãn cách. Lịch ngoài 07:00–21:00 được ghim ở mép lưới.</p>
+        </section>
+        <Panel title="Kênh">
+          <div className="side-list">
+            {fams.map((f) => (
+              <label key={f}>
+                <input type="checkbox" checked={!hidden.includes(f)} onChange={(e) => setHidden(e.target.checked ? hidden.filter((x) => x !== f) : [...hidden, f])} />
+                <ChannelLogo kind={f === 'facebook' ? 'facebook_page' : f === 'zalo' ? 'zalo_personal' : f} size={22} />{CHANNEL_SHORT[f === 'facebook' ? 'facebook_page' : f === 'zalo' ? 'zalo_personal' : f] ?? f}
+                <span className="cnt">{countFam(f)}</span>
+              </label>
             ))}
+            <Link to="/marketing/calendar/new" className="sl-row" style={{ textDecoration: 'none', color: 'inherit' }}><Icon name="clock" size={22} />Chờ lên lịch<span className="cnt">{waiting}</span></Link>
           </div>
-        ) : (
-          <div>{(byDay.get(anchor) ?? []).length === 0 ? <Empty>Không có lịch trong ngày.</Empty> : byDay.get(anchor)!.map((j) => <div key={j.id} style={{ marginBottom: 6 }}><Ev j={j} /></div>)}</div>
-        )}
-        <p className="muted small" style={{ marginTop: '.5rem' }}>Màu: xanh dương = chờ, vàng = chờ đăng thủ công, đỏ = giữ/lỗi/không rõ, xanh lá = đã đăng có bằng chứng, tím = mock.</p>
-      </Card>
-      <Card title={`Gợi ý đăng lại (FR-33) – ${reposts.length}`}>
-        {reposts.length === 0 ? <p className="muted small">Chưa có bài phù hợp (bài ≥ 7 ngày, nhà còn bán, còn hiệu lực xác minh). Nhà đã bán/cọc không bao giờ được đề xuất.</p> : reposts.map((p) => {
+        </Panel>
+      </div>
+      <Panel title={`Gợi ý đăng lại (${reposts.length})`} className="mt">
+        {reposts.length === 0 ? <p className="muted small" style={{ margin: 0 }}>Chưa có bài phù hợp (bài ≥ 7 ngày, nhà còn bán, còn hiệu lực xác minh). Nhà đã bán/cọc không bao giờ được đề xuất.</p> : reposts.map((p) => {
           const pr = db.properties.find((x) => x.id === p.propertyId);
           return <div key={p.id} className="row gap wrap small"><strong>{p.code}</strong> {pr?.code} · đăng {fmtDateTime(p.confirmedAt)} · giá lúc đăng {formatTy(p.snapshot.priceVnd)} → hiện {formatTy(pr?.priceVnd)} <Btn small onClick={() => { const r = run((d, c) => createRepostDraft(d, c, p.id), 'Đã tạo bản nháp làm mới – cần duyệt mới'); if (r) nav(`/marketing/review/${r.content.id}`); }}>Tạo bản làm mới</Btn></div>;
         })}
-      </Card>
+      </Panel>
       <Modal open={!!move} onClose={() => setMove(null)} title="Xác nhận đổi lịch" footer={<><Btn onClick={() => setMove(null)}>Hủy</Btn><Btn variant="primary" onClick={() => { if (move && run((d, c) => rescheduleJob(d, c, move.job.id, vnLocalToIso(`${move.day}T${moveTime}`), true), 'Đã đổi lịch')) setMove(null); }}>Đổi lịch</Btn></>}>
-        {move && <><p>{move.job.code}: {fmtDateTime(move.job.scheduledAt)} → <strong>{move.day.split('-').reverse().join('/')}</strong></p><Field label="Giờ (VN)"><input type="time" value={moveTime} onChange={(e) => setMoveTime(e.target.value)} /></Field><p className="muted small">Hệ thống kiểm lại phê duyệt, cổng xác minh, hard cap và giãn cách trước khi lưu.</p></>}
+        {move && <><p>{move.job.code}: {fmtDateTime(move.job.scheduledAt)} → <strong>{move.day.split('-').reverse().join('/')}</strong></p><Field label="Giờ (VN)"><input type="time" value={moveTime} onChange={(e) => setMoveTime(e.target.value)} /></Field><p className="muted small">Hệ thống kiểm lại phê duyệt, cổng xác minh, giới hạn tin/ngày và giãn cách trước khi lưu.</p></>}
       </Modal>
     </>
   );

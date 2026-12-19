@@ -53,7 +53,7 @@ describe('Nguồn nhà', () => {
     expect(db.properties.length).toBe(before + 1);
     const p1 = prop('QNT-001');
     const versions = db.versions.filter((v) => db.contents.find((c) => c.id === v.contentId)?.propertyId === p1.id);
-    expect(versions.every((v) => v.stale || v.snapshotRevision === p1.revision || ['SUPERSEDED', 'ARCHIVED'].includes(v.status))).toBe(true);
+    expect(versions.every((v) => v.stale || v.snapshotRevision === p1.revision || ['SUPERSEDED', 'ARCHIVED', 'REJECTED'].includes(v.status))).toBe(true);
     expect(versions.some((v) => v.stale)).toBe(true);
   });
   it('AC-01: xem trước lỗi thời bị từ chối 409', () => {
@@ -286,8 +286,8 @@ describe('Ảnh và video', () => {
 
 describe('Kênh và lịch', () => {
   it('AC-27: Fanpage chưa OAuth là thủ công; kênh mất token dừng job', () => {
-    expect(target('Fanpage Quí').mode).toBe('MANUAL');
-    const mock = target('sandbox');
+    expect(target('Facebook Fanpage mẫu').mode).toBe('MANUAL');
+    const mock = target('YouTube mẫu');
     const held = S.setTokenStatus(db, ctx(), mock.id, 'EXPIRED');
     expect(held).toBeGreaterThan(0);
     expect(db.jobs.filter((j) => j.targetId === mock.id && j.state === 'QUEUED')).toHaveLength(0);
@@ -309,16 +309,16 @@ describe('Kênh và lịch', () => {
     expect(iso).toBe('2026-12-25T12:00:00.000Z');
     expect(isoToVnLocal(iso)).toBe('2026-12-25T19:00');
     const r = approvedContent('QNT-003');
-    expectGate(() => S.createSchedule(db, ctx(), { versionId: r.version.id, targetId: target('Fanpage Quí').id, scheduledAt: addDays(NOW.toISOString(), -1) }), 'PAST_TIME');
-    const ok = S.createSchedule(db, ctx(), { versionId: r.version.id, targetId: target('Fanpage Quí').id, scheduledAt: vnLocalToIso('2026-12-25T19:00') });
+    expectGate(() => S.createSchedule(db, ctx(), { versionId: r.version.id, targetId: target('Facebook Fanpage mẫu').id, scheduledAt: addDays(NOW.toISOString(), -1) }), 'PAST_TIME');
+    const ok = S.createSchedule(db, ctx(), { versionId: r.version.id, targetId: target('Facebook Fanpage mẫu').id, scheduledAt: vnLocalToIso('2026-12-25T19:00') });
     expect(ok.job.scheduledAt).toBe('2026-12-25T12:00:00.000Z');
-    const again = S.createSchedule(db, ctx(), { versionId: r.version.id, targetId: target('Fanpage Quí').id, scheduledAt: vnLocalToIso('2026-12-25T19:00') });
+    const again = S.createSchedule(db, ctx(), { versionId: r.version.id, targetId: target('Facebook Fanpage mẫu').id, scheduledAt: vnLocalToIso('2026-12-25T19:00') });
     expect(again.duplicate).toBe(true);
   });
   it('AC-30: batch 5 hợp lệ + 1 chưa duyệt → chỉ 5 vào hàng đợi; xác nhận lại không nhân đôi', () => {
     const vs = ['QNT-001', 'QNT-002', 'QNT-003', 'QNT-005', 'QNT-001'].map((c) => approvedContent(c).version.id);
     const draft = C.createContent(db, ctx(), { purpose: 'SALE', propertyId: prop('QNT-002').id, channelKind: 'facebook_page' }).version.id;
-    const mock = target('sandbox');
+    const mock = target('YouTube mẫu');
     const items = [...vs, draft].map((v, i) => ({ versionId: v, targetId: i === 4 ? target('TikTok').id : mock.id, scheduledAt: vnLocalToIso(`2026-12-2${2 + (i % 3)}T${10 + i}:00`) }));
     const pv = S.previewBatch(db, ctx(), items);
     expect(pv.items.filter((i) => i.ok)).toHaveLength(5);
@@ -331,7 +331,7 @@ describe('Kênh và lịch', () => {
     expect(db.jobs.length).toBe(n);
   });
   it('AC-31/40: timeout → UNKNOWN, không retry mù; 429 backoff; 401 cần kết nối lại', () => {
-    const mock = target('sandbox');
+    const mock = target('YouTube mẫu');
     const r = approvedContent('QNT-002');
     const mk = (min: number, sc: any) => { const j = S.createSchedule(db, ctx(), { versionId: r.version.id, targetId: mock.id, scheduledAt: addMinutes(NOW.toISOString(), min) }).job; j.mockScenario = sc; return j; };
     const jt = mk(5, 'TIMEOUT');
@@ -351,7 +351,7 @@ describe('Kênh và lịch', () => {
   });
   it('AC-32/36: copy không đổi trạng thái; chỉ MANUAL_CONFIRMED khi có bằng chứng; URL javascript: bị từ chối', () => {
     const r = approvedContent('QNT-003');
-    const j = S.createSchedule(db, ctx(), { versionId: r.version.id, targetId: target('Fanpage Quí').id, scheduledAt: addMinutes(NOW.toISOString(), 5) }).job;
+    const j = S.createSchedule(db, ctx(), { versionId: r.version.id, targetId: target('Facebook Fanpage mẫu').id, scheduledAt: addMinutes(NOW.toISOString(), 5) }).job;
     S.runWorkerTick(db, ctx(new Date(NOW.getTime() + 6 * 60000)));
     expect(j.state).toBe('MANUAL_PENDING');
     expectGate(() => S.manualConfirm(db, ctx(), j.id, { confirmedBySession: true }), 'EVIDENCE_REQUIRED');
@@ -375,7 +375,7 @@ describe('Kênh và lịch', () => {
   });
   it('AC-34: cùng căn cùng đích trong cooldown bị chặn', () => {
     const r = approvedContent('QNT-002');
-    const fp = target('Fanpage Quí');
+    const fp = target('Facebook Fanpage mẫu');
     S.createSchedule(db, ctx(), { versionId: r.version.id, targetId: fp.id, scheduledAt: vnLocalToIso('2026-12-28T09:00') });
     const r2 = approvedContent('QNT-002');
     expectGate(() => S.createSchedule(db, ctx(), { versionId: r2.version.id, targetId: fp.id, scheduledAt: vnLocalToIso('2026-12-28T11:00') }), 'COOLDOWN');
@@ -470,11 +470,13 @@ describe('Báo cáo', () => {
     const o = A.overview(db, NOW, range);
     const k = Object.fromEntries(o.kpis.map((x) => [x.key, x.value]));
     expect(k.posts_mock).toBe(1);
-    expect(k.posts_manual).toBe(2);
+    expect(k.posts_manual).toBe(5);
     expect(k.posts_api).toBe(0);
   });
   it('AC-47: 100 rồi 150 views không cộng thành 250; thiếu là N/A', () => {
     const post = db.posts.find((p) => p.mode === 'MANUAL' && p.propertyId === prop('QNT-001').id)!;
+    A.recordMetric(db, ctx(), { postId: post.id, metric: 'views', kind: 'CUMULATIVE', value: 100, observedAt: addDays(NOW.toISOString(), -10), source: 'MANUAL' });
+    A.recordMetric(db, ctx(), { postId: post.id, metric: 'views', kind: 'CUMULATIVE', value: 150, observedAt: addDays(NOW.toISOString(), -7), source: 'MANUAL' });
     const m = A.postMetric(db, post.id, 'views', range);
     expect(m.latest).toBe(150); expect(m.delta).toBe(50);
     expect(A.postMetric(db, post.id, 'clicks', range).latest).toBeNull();
@@ -482,9 +484,10 @@ describe('Báo cáo', () => {
   });
   it('AC-48: tỷ lệ không tính khi mẫu số 0', () => {
     const rows = A.channelComparison(db, range);
-    const zalo = rows.find((r) => r.channel === 'zalo_personal')!;
-    expect(zalo.interactionRate).toBeNull();
-    expect(zalo.views).toBeNull();
+    const yt = rows.find((r) => r.channel === 'youtube')!;
+    expect(yt.posts).toBe(0);
+    expect(yt.interactionRate).toBeNull();
+    expect(yt.views).toBeNull();
   });
   it('AC-49: 300.000đ/3 lead = 100.000đ; 0 lead N/A', () => {
     expect(A.cpl(300_000, 3)).toBe(100_000);

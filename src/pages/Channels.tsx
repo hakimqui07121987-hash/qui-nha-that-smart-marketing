@@ -5,6 +5,8 @@ import { PageHeader, Card, Btn, Badge, Field, Empty, Modal, KeyVal, Confirm } fr
 import type { ChannelKind, ChannelTarget } from '../domain/types';
 import { upsertTarget, connectMockTarget, setTokenStatus, disconnectTarget, deleteTarget, type TargetInput } from '../domain/schedule';
 import { CHANNEL_LABELS } from '../domain/content';
+import { Icon, ChannelLogo } from '../ui/icons';
+import { Pill } from '../ui/shared';
 import { fmtDateTime, ALLOWED_POST_HOSTS } from '../domain/util';
 
 const LIVE_NOTES: Partial<Record<ChannelKind, string>> = {
@@ -41,19 +43,53 @@ export function TargetForm({ initial, platformFixed, onDone }: { initial?: Chann
   );
 }
 
+const CAPS: Record<string, string[]> = {
+  MANUAL: ['Sao chép nội dung', 'Tải gói ảnh', 'Ghi nhận link bài'],
+  MOCK: ['Đăng thử trong sandbox', 'Giả lập lỗi & thử lại', 'Số liệu mẫu (không tính là thật)'],
+  API: ['Đăng qua API chính thức', 'Đối soát mã bài', 'Lấy số liệu'],
+};
+const MODE_VI: Record<string, string> = { MANUAL: 'Thủ công', MOCK: 'Mô phỏng', API: 'API' };
+
 export function ChannelsPage() {
   const { db } = useStore();
   const [open, setOpen] = useState(false);
+  const cards = db.targets.filter((t) => t.platform !== 'facebook_group');
+  const groups = db.targets.filter((t) => t.platform === 'facebook_group');
   return (
     <>
-      <PageHeader title="Danh sách kênh" id="S21" desc="Quản lý tập trung không đồng nghĩa mọi kênh đều đăng tự động. Không lưu mật khẩu mạng xã hội." actions={<Btn variant="primary" onClick={() => setOpen(true)}>+ Thêm đích</Btn>} />
-      <div className="banner banner-info">Live connector đang <strong>TẮT</strong>. Đích chưa OAuth hiển thị “Đăng thủ công”. MOCK là sandbox giả lập, kết quả không tính là đăng thật.</div>
-      <Card>
-        <div className="table-wrap"><table><thead><tr><th>Đích</th><th>Kênh</th><th>Chế độ</th><th>Token</th><th>Khả năng</th><th>Giới hạn</th><th>Trạng thái</th></tr></thead><tbody>
-          {db.targets.map((t) => <tr key={t.id}><td><Link to={`/marketing/channels/${t.id}`}><strong>{t.displayName}</strong></Link></td><td>{CHANNEL_LABELS[t.platform]}</td><td>{t.mode === 'MANUAL' ? <Badge s="MANUAL" label="Đăng thủ công" /> : <Badge s={t.mode} />}</td><td><Badge s={t.tokenStatus} /></td>
-            <td className="small">{Object.entries(t.capabilities).filter(([, v]) => v).map(([k]) => k).join(', ') || '—'}</td><td className="small">{t.maxPerDay}/ngày · giãn {t.cooldownMinutes}′</td><td>{t.active ? <Badge s="ACTIVE" label="Bật" /> : <Badge s="ARCHIVED" label="Tắt" />}</td></tr>)}
-        </tbody></table></div>
-      </Card>
+      <PageHeader title="Kênh đăng tin" id="S21" actions={<Btn variant="primary" className="btn-lg" onClick={() => setOpen(true)}><Icon name="plus" size={22} />Thêm đích</Btn>} />
+      <div className="banner banner-info" style={{ display: 'flex', alignItems: 'center', gap: '.7rem', fontSize: '1.05rem' }}><Icon name="info" size={24} />Chỉ đăng tự động khi được cấp quyền API. Không lưu mật khẩu mạng xã hội; kênh chưa kết nối sẽ đăng thủ công.</div>
+      <div className="sub-links" style={{ marginTop: 0 }}>
+        <Link to="/marketing/groups">Nhóm Facebook & quy định ({groups.length})</Link>
+      </div>
+      {cards.length === 0 ? <Empty>Chưa có kênh nào. Bấm “Thêm đích”.</Empty> : (
+        <div className="ch-grid">
+          {cards.map((t) => {
+            const fam = t.platform.split('_')[0];
+            const live = t.mode === 'API' && t.tokenStatus === 'VALID';
+            return (
+              <article key={t.id} className="ch-card" style={t.active ? undefined : { opacity: .6 }}>
+                <div className="ch-top">
+                  <span className={`ch-logo l-${fam}`}><ChannelLogo kind={t.platform} size={42} /></span>
+                  <div>
+                    <h3>{t.displayName}</h3>
+                    <div className="ch-mode">Chế độ: <span>{MODE_VI[t.mode] ?? t.mode}</span>{!t.active && <Pill tone="gray">Đã tắt</Pill>}</div>
+                  </div>
+                </div>
+                <div className="ch-caps">
+                  <strong>Khả năng</strong>
+                  <ul>{(CAPS[t.mode] ?? CAPS.MANUAL).map((c) => <li key={c}><Icon name="check" size={20} />{c}</li>)}</ul>
+                </div>
+                <div className="ch-foot">
+                  {live ? <Pill tone="green" icon="plug">Đã kết nối API</Pill> : <Pill tone="amber" icon="plug">Chưa kết nối API</Pill>}
+                  <Link className="more-link" to={`/marketing/channels/${t.id}`}>Xem chi tiết <Icon name="chevronRight" size={18} /></Link>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+      <p className="small muted" style={{ marginTop: '1rem' }}>Mô phỏng = sandbox giả lập để thử quy trình; kết quả không tính là đăng thật. Kết nối API thật đang tắt ở bản thử nghiệm.</p>
       <Modal open={open} onClose={() => setOpen(false)} title="Thêm đích đăng"><TargetForm onDone={() => setOpen(false)} /></Modal>
     </>
   );
